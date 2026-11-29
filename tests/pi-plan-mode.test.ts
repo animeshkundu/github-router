@@ -59,7 +59,12 @@ type Handler = (event: unknown, ctx: unknown) => unknown
 
 interface Harness {
   pi: Record<string, unknown>
+  // Multiple sections register handlers for the same event. Keep the first
+  // registered handler under `handlers` (plan mode is emitted before /add-dir,
+  // so plan tests still drive the plan handler) and retain the full list in
+  // `handlerLists` for assertions that need every listener.
   handlers: Map<string, Handler>
+  handlerLists: Map<string, Handler[]>
   commands: Map<string, { handler: (args: string, ctx: unknown) => unknown }>
   shortcuts: Map<string, { handler: (ctx: unknown) => unknown }>
   tools: { active: string[]; sets: string[][] }
@@ -86,6 +91,7 @@ function stubPi(opts: {
   const harness: Harness = {
     pi: {},
     handlers: new Map(),
+    handlerLists: new Map(),
     commands: new Map(),
     shortcuts: new Map(),
     tools: { active: [...(opts.activeTools ?? ["read", "bash", "edit", "write", "grep"])], sets: [] },
@@ -113,7 +119,11 @@ function stubPi(opts: {
   }
   harness.pi = {
     on: (event: string, handler: Handler) => {
-      harness.handlers.set(event, handler)
+      const list = harness.handlerLists.get(event) ?? []
+      list.push(handler)
+      harness.handlerLists.set(event, list)
+      // First registration wins for the legacy single-handler accessor.
+      if (!harness.handlers.has(event)) harness.handlers.set(event, handler)
       return () => {}
     },
     registerCommand: (name: string, options: { handler: (args: string, ctx: unknown) => unknown }) => {
@@ -145,6 +155,29 @@ function stubPi(opts: {
   }
   ;(harness as unknown as { ui: unknown }).ui = ui
   return harness
+}
+
+
+/**
+ * Pick the plan-mode listener out of a fully composed extension. The plan
+ * suite loads `buildPiExtensionSource()` on purpose, so `session_start` and
+ * `before_agent_start` also have footer and /add-dir listeners; selecting by
+ * this plan-only token makes a wrong match throw instead of silently driving
+ * the wrong extension section.
+ */
+const PLAN_HANDLER_TOKEN = "planUpdateUi"
+const PLAN_BRIEF_TOKEN = "gh-router-plan-context"
+/** Plan handlers carry one of two plan-only tokens, depending on the event. */
+function planHandler(harness: Harness, event: string): Handler {
+  const listeners = harness.handlerLists.get(event) ?? []
+  const matches = listeners.filter((handler) => {
+    const source = String(handler)
+    return source.includes(PLAN_HANDLER_TOKEN) || source.includes(PLAN_BRIEF_TOKEN)
+  })
+  if (matches.length !== 1) {
+    throw new Error(`expected one plan handler for ${event}, found ${matches.length}`)
+  }
+  return matches[0]
 }
 
 /** The one session id every default harness reports; `ctxFor` can override. */
@@ -466,7 +499,14 @@ describe("plan mode: emission", () => {
 describe("plan mode: generated module runs", () => {
   test("registers commands, shortcut and handlers", async () => {
     const harness = await loadPlanExtension("registers", stubPi())
-    expect([...harness.commands.keys()].sort()).toEqual(["plan", "plan-status"])
+    // The composed extension also carries other sections' commands (for
+    // example /add-dir), so the exact global set is not plan mode's to claim.
+    // Pin the plan-scoped name space instead: every command this section owns,
+    // and nothing else that looks like one.
+    expect([...harness.commands.keys()].filter((name) => name.startsWith("plan")).sort()).toEqual([
+      "plan",
+      "plan-status",
+    ])
     expect([...harness.shortcuts.keys()].sort()).toEqual(["ctrl+alt+p", "shift+tab"])
     for (const event of ["tool_call", "context", "before_agent_start", "turn_end", "agent_end", "session_start"]) {
       expect(harness.handlers.has(event)).toBe(true)
@@ -743,7 +783,7 @@ describe("plan mode: generated module runs", () => {
     const harness = await loadPlanExtension("resume-path", stubPi())
     const toolCall = harness.handlers.get("tool_call")!
     const plan = harness.commands.get("plan")!
-    const sessionStart = harness.handlers.get("session_start")!
+    const sessionStart = planHandler(harness, "session_start")
 
     // A first session writes its plan.
     const first = ctxFor(harness, { cwd: "/work/repo" })
@@ -795,7 +835,7 @@ describe("plan mode: generated module runs", () => {
       cwd: "/work/repo",
       sessionManager: { getEntries: () => [saved], getSessionId: () => "sess-fork" },
     })
-    await fork.handlers.get("session_start")!({ type: "session_start", reason: "fork" }, forkCtx)
+    await planHandler(fork, "session_start")({ type: "session_start", reason: "fork" }, forkCtx)
 
     // Plan mode carried over...
     expect(fork.statuses.get(PLAN_STATUS_KEY)).toBe("⏸ plan")
@@ -816,7 +856,7 @@ describe("plan mode: generated module runs", () => {
     // And the brief names the fork's file, so the model is not told to revise a
     // file it is not allowed to touch.
     const brief = (
-      (await fork.handlers.get("before_agent_start")!({ messageType: "user", prompt: "hi" }, forkCtx)) as {
+      (await planHandler(fork, "before_agent_start")({ messageType: "user", prompt: "hi" }, forkCtx)) as {
         message?: { content: string }
       }
     ).message!.content
@@ -1095,7 +1135,7 @@ describe("plan mode: generated module runs", () => {
     expect(harness.messages.map((m) => m.customType)).toContain(PLAN_EXEC_TYPE)
 
     // turn_end marks progress from a [DONE:n] tag.
-    await harness.handlers.get("turn_end")!(
+    await planHandler(harness, "turn_end")(
       { message: assistantMessage("Did it. [DONE:1]") },
       ctxFor(harness),
     )
@@ -1183,7 +1223,7 @@ describe("plan mode: generated module runs", () => {
     const mod = (await import(file)) as { default: (pi: unknown) => void }
     mod.default(harness.pi)
 
-    await harness.handlers.get("session_start")!(
+    await planHandler(harness, "session_start")(
       { type: "session_start" },
       ctxFor(harness, { sessionManager: { getEntries: () => entries } }),
     )
@@ -1223,7 +1263,7 @@ describe("plan mode: generated module runs", () => {
     const mod = (await import(file)) as { default: (pi: unknown) => void }
     mod.default(harness.pi)
 
-    await harness.handlers.get("session_start")!(
+    await planHandler(harness, "session_start")(
       { type: "session_start" },
       ctxFor(harness, { sessionManager: { getEntries: () => entries } }),
     )
@@ -1246,7 +1286,7 @@ describe("plan mode: generated module runs", () => {
     // /new (or a fork into an empty branch) hands `session_start` a session with
     // no plan entry. Carrying the flags over would leave a badge claiming a mode
     // that is not restricting anything, and a snapshot taken from the OLD roster.
-    await harness.handlers.get("session_start")!(
+    await planHandler(harness, "session_start")(
       { type: "session_start", reason: "new" },
       ctxFor(harness, { sessionManager: { getEntries: () => [] } }),
     )
@@ -1282,6 +1322,6 @@ describe("plan mode: generated module runs", () => {
     })
     await harness.commands.get("plan")!.handler("", ctx)
     expect(harness.statuses.get(PLAN_STATUS_KEY)).toBe("⏸ plan")
-    expect(await harness.handlers.get("session_start")!({}, ctx)).toBeUndefined()
+    expect(await planHandler(harness, "session_start")({}, ctx)).toBeUndefined()
   })
 })

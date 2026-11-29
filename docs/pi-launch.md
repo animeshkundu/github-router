@@ -183,7 +183,9 @@ defaults): `models.json` (routing is load-bearing), `mcp.json` (the
 `APPEND_SYSTEM.md` digest, statusline footer (built into
 the `gh-router-pi` extension — no third-party package; opt out with
 `GH_ROUTER_DISABLE_AIC_STATUSLINE=1`), plan mode (built into the same
-extension — see [Plan mode](#plan-mode); no flag, no package), toolbelt PATH
+extension — see [Plan mode](#plan-mode); no flag, no package),
+`/add-dir` (built into the same extension — see [Additional directories](#additional-directories-add-dir);
+no flag, no package), toolbelt PATH
 (opt out with `GH_ROUTER_DISABLE_TOOLBELT=1`), launch binding. The user's own
 `~/.pi/agent` snapshot is their Pi default, never gated.
 
@@ -804,6 +806,38 @@ Fail-open throughout: every Pi API the section touches is feature-probed, so a
 Pi build that grew or dropped one degrades to "no plan mode" rather than a
 broken session. `Shift+Tab` follows the converted binding, so a terminal that
 swallows the sequence loses it too; `/plan` is the fallback that always works.
+
+## Additional directories (`/add-dir`)
+
+Claude Code has `/add-dir`; Pi has none, so `github-router pi` generates the
+equivalent into the same always-on `local:gh-router-pi` extension. It is no
+flag, no package, and not gated by plan mode: `/add-dir <path> [path...]`
+brings real directories outside the working directory into scope, `/add-dir`
+reports the set and offers a picker to remove one, `/add-dir list` reports it
+without a dialog, `/add-dir remove <path>` drops one. Paths are normalized and
+verified as directories (files, missing paths and the session cwd are
+refused); nested adds collapse to the parent so the set stays minimal. An
+added directory is a short, sorted, byte-stable block in one system-prompt
+section, and a `+N dirs` footer badge shows the count.
+
+Writes use absolute paths and **nothing is rewritten**. Pi's `read` /
+`write` / `edit` / `grep` / `find` / `ls` tools already accept absolute paths,
+so bringing a directory into scope needs no argument interception. `@`
+completion and grep/find/ls defaults still start at the working directory,
+and `/add-dir` does **not** bridge them: rewriting a model's own tool
+arguments to reach those surfaces is a worse trade than telling it to name
+an absolute path. The injected block says exactly that, so the model does not
+assume a bare `../other/file` resolves from an added directory.
+
+The set persists as a custom session entry (one per real change, never per
+turn, and invisible to the model). At resume the extension rebuilds it from
+this session's own entries, so a fresh or forked session cannot inherit stale
+state, and paths that no longer exist on disk are dropped with one named
+notification. The prune is persisted too, so the warning names a directory
+once rather than on every later resume. `/add-dir` **never touches the tool
+roster**: no `getActiveTools`, no `setActiveTools`, no timers and no watchers.
+Every host API touch is feature-probed; a Pi build without one degrades to
+"the command does nothing" rather than a broken session.
 
 ## Claude and Copilot artifacts
 
