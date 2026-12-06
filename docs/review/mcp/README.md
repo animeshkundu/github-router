@@ -128,14 +128,16 @@ Description source unless noted: `src/lib/peer-mcp-personas.ts`.
 ### artifact — `src/lib/artifact/tools.ts`  ·  gate: `capability:"artifact"` (ai-or-die tab env trio)
 | Tool | Line |
 |---|---|
-| artifact_open | 55 |
-| artifact_update | 79 |
-| artifact_refresh | 107 |
-| artifact_await | 122 |
-| artifact_dismiss | 138 |
-| artifact_reply | 153 |
-| artifact_end | 171 |
-| artifact_poll | 186 |
+| artifact_open | 70 |
+| artifact_create | 101 |
+| artifact_browse | 168 |
+| artifact_update | 224 |
+| artifact_refresh | 251 |
+| artifact_await | 262 |
+| artifact_dismiss | 281 |
+| artifact_reply | 292 |
+| artifact_end | 309 |
+| artifact_poll | 320 |
 
 ## Related auto-injected surfaces (not standalone MCP tools; out of the per-tool scope)
 

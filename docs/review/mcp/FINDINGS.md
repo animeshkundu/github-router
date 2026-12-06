@@ -1,16 +1,16 @@
 # MCP injected-surface audit: cross-tool findings
 
-Aggregation of the 71 per-tool audits under `docs/review/mcp/<group>/<tool>.md`. Each doc followed `_TEMPLATE.md`; this file synthesizes their section-4 findings and section-5 verdicts into ranked, batched, actionable work. All `file:line` citations are carried through from the per-tool docs; where two docs shared a fact it was reconciled against the cited source.
+Aggregation of the 73 per-tool audits under `docs/review/mcp/<group>/<tool>.md`. The artifact group grew from 8 to 10 tools after the artifact-panel hardening pass (`artifact_create`, `artifact_browse` added; `artifact_update` moved to `html` XOR `markdown` with an immutable target), so that group's rows and counts below are current as of that pass. Each doc followed `_TEMPLATE.md`; this file synthesizes their section-4 findings and section-5 verdicts into ranked, batched, actionable work. All `file:line` citations are carried through from the per-tool docs; where two docs shared a fact it was reconciled against the cited source.
 
 ## 1. Executive summary
 
-Seventy-one injected MCP tools were reviewed across nine groups: artifact (8), browser (19), decide (1), first-mate (10), fleet (15), orchestrate (4), peers (6), search (2), workers (6).
+Seventy-three injected MCP tools were reviewed across nine groups: artifact (10), browser (19), decide (1), first-mate (10), fleet (15), orchestrate (4), peers (6), search (2), workers (6).
 
-**Verdict distribution: 55 Y, 16 N.**
+**Verdict distribution: 57 Y, 16 N.**
 
 | Group | Tools | Y | N |
 |---|---|---|---|
-| artifact | 8 | 7 | 1 |
+| artifact | 10 | 10 | 0 |
 | browser | 19 | 16 | 3 |
 | decide | 1 | 1 | 0 |
 | first-mate | 10 | 8 | 2 |
@@ -19,17 +19,17 @@ Seventy-one injected MCP tools were reviewed across nine groups: artifact (8), b
 | peers | 6 | 4 | 2 |
 | search | 2 | 2 | 0 |
 | workers | 6 | 4 | 2 |
-| **Total** | **71** | **55** | **16** |
+| **Total** | **73** | **57** | **16** |
 
-**Severity totals: 1 Critical, 60 Important, 145 Suggestion.**
+**Severity totals: 1 Critical (resolved), 60 Important, 148 Suggestion.**
 
-Overall health is good. Every N verdict is a fixable description or documentation defect, not a broken tool: no tool is unreachable in its default configuration, no schema rejects a well-formed call, and every security-relevant claim that was checked (fleet "tokens never returned", the stand_in advisor-not-decider bound, the first-mate write-token gate) held up against code. The single Critical is conditional (it bites only under a user-side `peers` config-key collision). The failures cluster: the same root causes recur across many tools, so most of the 16 N verdicts and the bulk of the 60 Important findings collapse into roughly eight batched fixes. The most consequential are model-facing misroutes (a description naming a removed tool, five surfaces naming the wrong model version, three worker defaults naming the wrong model, the awareness snippet advertising compressor tools that `tools/list` drops) and one systemic documentation drift (root CLAUDE.md describing the whole 19-tool browser surface as default `--browse` when only 6 lead tools ship there).
+Overall health is good. Every N verdict is a fixable description or documentation defect, not a broken tool: no tool is unreachable in its default configuration, no schema rejects a well-formed call, and every security-relevant claim that was checked (fleet "tokens never returned", the stand_in advisor-not-decider bound, the first-mate write-token gate) held up against code. The single Critical was conditional (it bit only under a user-side `peers` config-key collision) and is now closed: the artifact directive builds its tool paths from the resolved peers key. The failures cluster: the same root causes recur across many tools, so most of the 16 N verdicts and the bulk of the 60 Important findings collapse into roughly eight batched fixes. The most consequential are model-facing misroutes (a description naming a removed tool, five surfaces naming the wrong model version, three worker defaults naming the wrong model, the awareness snippet advertising compressor tools that `tools/list` drops) and one systemic documentation drift (root CLAUDE.md describing the whole 19-tool browser surface as default `--browse` when only 6 lead tools ship there).
 
 ## 2. Critical findings
 
-**Exactly one Critical, and it is conditional.** The artifact-prefix concern the review set was seeded to test was investigated and disproven in the default case: all eight artifact tools ARE in the `peers` group (`src/lib/artifact/tools.ts:13`), so under the normal launch the directive's `mcp__peers__artifact_*` paths resolve correctly. There is no unconditional Critical anywhere in the surface.
+**Exactly one Critical, and it is conditional.** The artifact-prefix concern the review set was seeded to test was investigated and disproven in the default case: all ten artifact tools ARE in the `peers` group (`src/lib/artifact/tools.ts:20`), so under the normal launch the directive's `mcp__peers__artifact_*` paths resolve correctly. There is no unconditional Critical anywhere in the surface.
 
-- **[Critical, conditional] Artifact panel directive hardcodes `mcp__peers__` and drifts under a `peers` collision** -- `src/lib/claude-md-injection.ts:48-53` (wiring `src/claude.ts:807-811`). `ARTIFACT_PANEL_DIRECTIVE` hardcodes the model-facing paths `mcp__peers__artifact_open` and the sibling `_update` / `_await` / `_reply` / `_end` / `_dismiss` / `_refresh` / `_poll`. But the `peers` config key is not fixed: `resolveGroupKeysFromMirror` (`src/lib/codex-mcp-config.ts:621-633`) renames the router's own server to `gh-router-peers` (then a numbered fallback) whenever a user already owns `mcpServers.peers`. On that path the tools list as `mcp__gh-router-peers__artifact_*`, so the directive instructs the model to call a tool at a server it does not own. Repro: user has `mcpServers.peers` in the canonical/mirrored `~/.claude.json`; launch `github-router claude` in an ai-or-die tab; the model follows the directive, calls `mcp__peers__artifact_open`, which targets the user's own `peers` server (no such tool) and the panel never opens. Every other surface (`buildPeerAwarenessSnippet`, the persona `.md` routing strings) already threads the resolved key; this directive is the one surface that breaks the never-route-at-the-user-same-named-server invariant the surrounding collision machinery exists to guarantee. Fix: thread the resolved `peersKey` into `prependArtifactPanelDirectiveToMirroredClaudeMd` and build `mcp__<peersKey>__artifact_*` dynamically; update `tests/isolated/claude-md-injection.test.ts:623` to assert the resolved-key path, not the bare literal.
+- ~~**[Critical, conditional] Artifact panel directive hardcodes `mcp__peers__` and drifts under a `peers` collision**~~ -- **RESOLVED** in the artifact-panel hardening pass. `src/lib/claude-md-injection.ts:70-78` (wiring `src/claude.ts:2043-2048`). `ARTIFACT_PANEL_DIRECTIVE` hardcodes the model-facing paths `mcp__peers__artifact_open` and the sibling `_update` / `_await` / `_reply` / `_end` / `_dismiss` / `_refresh` / `_poll`. But the `peers` config key is not fixed: `resolveGroupKeysFromMirror` (`src/lib/codex-mcp-config.ts:621-633`) renames the router's own server to `gh-router-peers` (then a numbered fallback) whenever a user already owns `mcpServers.peers`. On that path the tools list as `mcp__gh-router-peers__artifact_*`, so the directive instructs the model to call a tool at a server it does not own. Repro: user has `mcpServers.peers` in the canonical/mirrored `~/.claude.json`; launch `github-router claude` in an ai-or-die tab; the model follows the directive, calls `mcp__peers__artifact_open`, which targets the user's own `peers` server (no such tool) and the panel never opens. Every other surface (`buildPeerAwarenessSnippet`, the persona `.md` routing strings) already threads the resolved key; this directive is the one surface that breaks the never-route-at-the-user-same-named-server invariant the surrounding collision machinery exists to guarantee. Fix: thread the resolved `peersKey` into `prependArtifactPanelDirectiveToMirroredClaudeMd` and build `mcp__<peersKey>__artifact_*` dynamically; update `tests/isolated/claude-md-injection.test.ts:623` to assert the resolved-key path, not the bare literal.
 
 Severity note: the per-tool doc classified this Critical per the stated standard (a model-facing instruction routing to a non-owned server under a concrete supported path). The precondition is low-probability (requires a user-owned `peers` key), so a maintainer could reasonably schedule it as high-Important; it is stated here at the doc's assigned Critical with its conditional nature explicit.
 
@@ -99,7 +99,7 @@ Worker defaults now match `engine.ts`: review uses `gemini-3.1-pro-preview` (`xh
 ### S9. Untyped `...response` spreads leak server fields into model context
 
 Several handlers spread the raw upstream response into the model-facing result rather than projecting to the minimal actionable envelope, contrary to the ruthlessly-minimal-MCP-tool-surface principle:
-- artifact `update`/`reply`/`refresh`/`dismiss`/`end` success paths spread `...response` (`src/lib/artifact/tools.ts:99-104,163-164`) where the type carries a `[key:string]: unknown` index signature.
+- artifact `update`/`reply`/`refresh`/`dismiss`/`end` success paths spread `...response` (`src/lib/artifact/tools.ts:486-493`, `:521-530`, `:532-538`, `:495-508`, `:510-519`) where the type carries a `[key:string]: unknown` index signature.
 - fleet `send_keys` spreads the full `SendKeysResponse` including diagnostic `keysId` (`tools.ts:505`).
 - Batched fix: project each to `{ ok: true, next_step }` (artifact) / `{ delivered }` plus a documented `duplicated` (fleet) so no diagnostic-only field reaches the model. Today the artifact types are empty so there is no live leak, but the pattern invites one. Low priority.
 
@@ -126,14 +126,16 @@ The shared `dispatcherPrompt` tells the `worker-browse` dispatcher to pass `prom
 
 | Group | Tool | Verdict | One-line top finding |
 |---|---|---|---|
-| artifact | artifact_await | Y | Stale capability comment names legacy `artifact_poll` (`personas.ts:736`) |
-| artifact | artifact_dismiss | Y | Clean; sole note is an out-of-scope client retry-comment mismatch |
-| artifact | artifact_end | Y | Add end-vs-dismiss contrast for the BYO-client path |
-| artifact | artifact_open | N | [Critical] directive hardcodes `mcp__peers__`, drifts under a `peers` collision (S1/sec 2) |
-| artifact | artifact_poll | Y | Waiting `next_step` re-anchors on the deprecated tool instead of `artifact_await` |
-| artifact | artifact_refresh | Y | CLAUDE.md directive conflates refresh (reload) with update (change content) |
+| artifact | artifact_await | Y | Resolved: the capability comment no longer names legacy `artifact_poll`; empty-drain loop now in the description |
+| artifact | artifact_dismiss | Y | Clean; the earlier retry-comment note was retracted (dismiss uses `requestOnce`, no retry loop) |
+| artifact | artifact_end | Y | Resolved: the description now cross-references `artifact_dismiss` |
+| artifact | artifact_open | Y | Resolved: directive + skill now thread the resolved `peersKey` (A1) |
+| artifact | artifact_create | Y | Resolved: one name field, states it replaces the open review, and states the 10 MB cap |
+| artifact | artifact_browse | Y | Resolved: dual-arity is stated honestly; `workspace` remains capability-wide dead weight |
+| artifact | artifact_poll | Y | Waiting `next_step` still says `artifact_poll`; the description now steers to `artifact_await` |
+| artifact | artifact_refresh | Y | Resolved: the directive no longer claims refresh changes content |
 | artifact | artifact_reply | Y | Untyped `...response` spread can leak server diagnostics (S9) |
-| artifact | artifact_update | Y | Project success payload to `{ok, next_step}` (S9) |
+| artifact | artifact_update | Y | `file` removed, `markdown` added so a markdown review stays reachable; project success payload to `{ok, viewUrl, next_step}` (S9) |
 | browser | act | N | INTENT mode needs a compressor but is `browser`-gated -> raw throw (S2) |
 | browser | close_tab | Y | powerNote lists 9 of 13 power tools, drops close_tab/list_tabs/wait/download |
 | browser | diagnostics | Y | Document `total`/`returned` so a `limit`-truncated result is legible |
@@ -204,7 +206,7 @@ Ordered by leverage. Model-facing behavior fixes first (misroutes, `-32601`, wro
 
 ### A. Model-facing behavior fixes (misroutes, errors, wrong defaults)
 
-- [ ] A1 -- Critical, conditional (S1/sec 2). `src/lib/claude-md-injection.ts:48-53` + `src/claude.ts:807-811`: thread the resolved `peersKey` into `ARTIFACT_PANEL_DIRECTIVE`; build `mcp__<peersKey>__artifact_*` dynamically. Update `tests/isolated/claude-md-injection.test.ts:623` to assert the resolved-key path.
+- [x] A1 (S1/sec 2). `ARTIFACT_PANEL_DIRECTIVE(peersKey = "peers")` (`src/lib/claude-md-injection.ts:70-71`) now builds every `mcp__<peersKey>__artifact_*` path dynamically, and `src/claude.ts:2042` passes the resolved `groupKeys.peers`. `tests/isolated/claude-md-injection.test.ts` asserts the resolved-key path AND the freshly written mirror, so a `peers` collision can no longer misroute the directive.
 - [ ] A2 (S6). `src/lib/browser-mcp/index.ts:466`: repoint `browser type`'s description from `browser_fill` to `browser_act` with `action:"fill"` (removes a `-32601`).
 - [ ] A3 (S13). `src/lib/worker-dispatch.ts:236-237`: make `dispatcherPrompt` name `task` (not `prompt`) for `mode === "browse"`; add a test. Removes a hard `isError` on a literal-following `worker-browse` dispatch.
 - [x] A4 (S5). Worker model descriptions now match the live defaults: review `gemini-3.1-pro-preview`, explore `gpt-6-luna`/high, plan `claude-opus-5.5`/high, implement/test `gpt-6-sol`/high, and browse `gpt-6-luna`/high.
@@ -221,7 +223,7 @@ Ordered by leverage. Model-facing behavior fixes first (misroutes, `-32601`, wro
 - [ ] B1. Enforce or delete asserted size caps: url "Max 8 KB" (`index.ts:101,150,349`), eval_js "Max 100 KB" (`:319-322`).
 - [ ] B2. Drop the inert fleet `read_session` `format` field (`tools.ts:340`); type `scaffold_repo` `detection_overrides` as a real object schema (`tools.ts:276`) matching `ScaffoldDetectionOverridesSchema`.
 - [ ] B3. `git_show` (`tools.ts:771-777`): collapse `ref`/`rev`/`commit` to one `ref`; pluck declared fields explicitly instead of spreading `args`.
-- [ ] B4. Project untyped `...response` spreads to minimal envelopes: artifact `update`/`reply`/`refresh`/`dismiss`/`end` (`tools.ts:99-104,163-164`); fleet `send_keys` (`tools.ts:505`, drop `keysId`).
+- [ ] B4. Project untyped `...response` spreads to minimal envelopes: artifact `update`/`reply`/`refresh`/`dismiss`/`end` (`tools.ts:486-493,521-530,532-538,495-508,510-519`); fleet `send_keys` (`tools.ts:505`, drop `keysId`).
 
 ### C. Documentation-only drift
 

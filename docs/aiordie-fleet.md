@@ -76,15 +76,43 @@ long-polls out across instances.
 ## `artifact_*` — remote HTML-artifact review feedback
 
 When github-router launches a claude session inside an ai-or-die tab, ai-or-die sets `AIORDIE_BASE_URL`,
-`AIORDIE_TOKEN`, `AIORDIE_SESSION_ID` on the process. The agent then uses three tools to run the lavish-style
-review loop against ai-or-die's `/api/artifact/*` endpoints:
+`AIORDIE_TOKEN`, `AIORDIE_SESSION_ID` on the process. The agent then runs the review loop against
+ai-or-die's `/api/artifact/*` endpoints through ten tools:
 
-- `artifact_open({file})` — open/refresh the review for the tab's session; returns the panel `viewUrl`.
-- `artifact_poll()` — long-poll for the human's queued annotations / layout warnings (structured tool result
-  with a `next_step`).
-- `artifact_reply({text})` — reply into the browser chat.
+- `artifact_open({file, mode?})` — open (or replace) the review for the tab's session on a file that already
+  exists; returns the panel `viewUrl`. `mode:"interactive"` is a producer-only hint.
+- `artifact_create({content, format, name?, root?})` — the SERVER writes a NEW artifact inside a writable
+  root it owns (`.aiordie/artifacts/<slug>-<hash8>.<md|html>`, content-addressed) and opens it. Use this
+  instead of writing a file and guessing a path.
+- `artifact_browse({rootId?, path?, limit?, offset?})` — no `rootId` lists the roots the viewer can read
+  (`{id, mode}`); with one it lists a single directory, paged (limit <= 200), never recursive, dotfiles
+  included.
+- `artifact_update({html | markdown, idempotencyKey?})` — replace the open review's content in place. The
+  target is IMMUTABLE at open time (retarget = `artifact_open`), and the content format must match the
+  target file or the server answers `FORMAT_MISMATCH`.
+- `artifact_refresh()` — force a reload from the existing on-disk file and return the new version. No
+  content change; use it after an out-of-band edit.
+- `artifact_await({cursor?, timeoutMs?})` — typed drain of `comment` / `action` events (preferred).
+- `artifact_poll()` — frozen legacy comments-only long-poll.
+- `artifact_reply({text})`, `artifact_dismiss()`, `artifact_end({idempotencyKey?})` — reply into the chat,
+  hide the panel while keeping the review alive, terminate it.
+
+Path resolution never guesses: `artifactPathForServer` expands `~` and leaves relative paths relative so the
+SERVER resolves them against its own base folder, and a `403` comes back enriched with the server's
+`allowedRoots` plus a hint. The artifact root registry (workspace writable; `~/.claude/plans` writable;
+`~/.claude` and `~/.pi` read-only) is ai-or-die's policy — the producer's path checks are input hygiene,
+never the authorization boundary.
+
+Size follows the same rule: the viewer's content cap (10 MB default) belongs to ai-or-die. A `413` maps to a
+distinct non-retryable `TOO_LARGE` code carrying the server's `size` and `limit`, and the tool error says so
+in bytes. A 413 that falls into the generic upstream bucket is a trap: the same document will fail forever,
+so a model that reads "upstream error" retries it.
 
 Gated by `artifactToolsEnabled()` (the env trio present). `AIORDIE_TOKEN` is in `STRIPPED_PARENT_ENV_KEYS` so a
-nested launch cannot inherit the parent tab's token. Implementation: `src/lib/artifact/{client,tools}.ts`.
+nested launch cannot inherit the parent tab's token. Implementation: `src/lib/artifact/{client,tools,paths}.ts`.
 
-The ai-or-die consumer side lives in `docs/adrs/0032-*` and `0033-*` there.
+On an ai-or-die that predates `POST /create` or `GET /roots`, `artifact_create` falls back to writing
+`<workspace>/.aiordie/artifacts/<slug>-<hash8>.<ext>` itself and then calling `open` (marked
+`viaFallback: true`), and `artifact_browse` reports `workspace` alone.
+
+The ai-or-die consumer side lives in `docs/adrs/0032-*`, `0033-*` and `0062-*` there.

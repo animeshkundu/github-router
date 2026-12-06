@@ -196,7 +196,7 @@ describe("artifact MCP tools", () => {
   test("returns isError when the ai-or-die environment trio is missing", async () => {
     clearArtifactEnv()
 
-    for (const name of ["artifact_open", "artifact_poll", "artifact_reply", "artifact_end", "artifact_update", "artifact_refresh", "artifact_await", "artifact_dismiss"]) {
+    for (const name of ["artifact_open", "artifact_create", "artifact_browse", "artifact_poll", "artifact_reply", "artifact_end", "artifact_update", "artifact_refresh", "artifact_await", "artifact_dismiss"]) {
       const { result, json } = await callTool(name, { file: "src/App.tsx", text: "done" })
 
       expect(result.isError).toBe(true)
@@ -421,38 +421,45 @@ describe("artifact_update", () => {
     return { fetchFn, calls }
   }
 
-  test("posts {file} to /update and returns ok + next_step", async () => {
+  test("posts {html} to /update and returns the new version + next_step", async () => {
     setArtifactEnv()
     const cap = captureFetch({
       ok: true,
       viewUrl: "https://ai.example/artifact/sess-1/v",
+      version: 7,
       debugTrace: "drop-me",
     })
     globalThis.fetch = cap.fetchFn
-    const { result, json } = await callTool("artifact_update", { file: "docs/plan.html" })
+    const { result, json } = await callTool("artifact_update", { html: "<p>hi</p>" })
     expect(result.isError).toBeUndefined()
     expect(json).toEqual({
       ok: true,
       viewUrl: "https://ai.example/artifact/sess-1/v",
+      version: 7,
       next_step: "The panel now shows the updated content. Call artifact_await for further feedback.",
     })
     expect(cap.calls[0]).toEqual({
       url: "https://ai.example/api/artifact/sess-1/update",
       method: "POST",
-      body: { file: "docs/plan.html" },
+      body: { html: "<p>hi</p>" },
     })
   })
 
-  test("posts {html} to /update", async () => {
+  test("posts {markdown} to /update so a markdown review stays reachable", async () => {
     setArtifactEnv()
-    const cap = captureFetch({ ok: true })
+    const cap = captureFetch({ ok: true, viewUrl: "https://ai.example/v", version: 3 })
     globalThis.fetch = cap.fetchFn
-    const { result } = await callTool("artifact_update", { html: "<p>hi</p>" })
+    const { result, json } = await callTool("artifact_update", { markdown: "# hi" })
     expect(result.isError).toBeUndefined()
-    expect(cap.calls[0]!.body).toEqual({ html: "<p>hi</p>" })
+    expect((json as { ok?: boolean }).ok).toBe(true)
+    expect(cap.calls[0]).toEqual({
+      url: "https://ai.example/api/artifact/sess-1/update",
+      method: "POST",
+      body: { markdown: "# hi" },
+    })
   })
 
-  test("neither file nor html -> INVALID_ARGUMENT isError, no request made", async () => {
+  test("neither html nor markdown -> INVALID_ARGUMENT isError, no request made", async () => {
     setArtifactEnv()
     let fetched = false
     globalThis.fetch = mock(async () => {
@@ -465,16 +472,29 @@ describe("artifact_update", () => {
     expect(fetched).toBe(false)
   })
 
-  test("both file and html -> INVALID_ARGUMENT isError, no request made", async () => {
+  test("both html and markdown -> INVALID_ARGUMENT isError, no request made", async () => {
     setArtifactEnv()
     let fetched = false
     globalThis.fetch = mock(async () => {
       fetched = true
       return Response.json({ ok: true })
     }) as unknown as typeof fetch
-    const { result, json } = await callTool("artifact_update", { file: "a.html", html: "<p>x</p>" })
+    const { result, json } = await callTool("artifact_update", { html: "<p>x</p>", markdown: "# x" })
     expect(result.isError).toBe(true)
     expect((json as { error?: { code?: string } }).error?.code).toBe("INVALID_ARGUMENT")
+    expect(fetched).toBe(false)
+  })
+
+  test("file is no longer accepted: retargeting an open review is artifact_open", async () => {
+    setArtifactEnv()
+    let fetched = false
+    globalThis.fetch = mock(async () => {
+      fetched = true
+      return Response.json({ ok: true })
+    }) as unknown as typeof fetch
+    const { result } = await callTool("artifact_update", { file: "a.html" })
+    expect(result.isError).toBe(true)
+    // The schema change is enforced before any request goes out.
     expect(fetched).toBe(false)
   })
 
@@ -615,5 +635,200 @@ describe("artifact_await degraded-payload tolerance", () => {
     expect(record.next_step).toBeDefined()
     // status omitted (undefined dropped by definedObject), no throw.
     expect(record.status).toBeUndefined()
+  })
+})
+
+describe("artifact_create", () => {
+  test("posts content/format/name to /create and reports where it landed", async () => {
+    setArtifactEnv()
+    const calls: Array<{ url: string; method: string; body?: unknown }> = []
+    globalThis.fetch = mock(async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({
+        url: url.toString(),
+        method: init?.method ?? "GET",
+        body: typeof init?.body === "string" ? JSON.parse(init.body) as unknown : undefined,
+      })
+      return Response.json({
+        ok: true,
+        created: true,
+        sessionId: "sess-1",
+        key: "k1",
+        version: 1,
+        viewUrl: "https://ai.example/api/artifact/sess-1/view",
+        rootId: "workspace",
+        path: ".aiordie/artifacts/plan-1234abcd.md",
+        file: "/workspace/.aiordie/artifacts/plan-1234abcd.md",
+        format: "markdown",
+      })
+    }) as unknown as typeof fetch
+
+    const { result, json } = await callTool("artifact_create", {
+      content: "# Plan",
+      format: "markdown",
+      name: "Plan",
+    })
+    expect(result.isError).toBeUndefined()
+    expect(json).toMatchObject({
+      ok: true,
+      created: true,
+      rootId: "workspace",
+      path: ".aiordie/artifacts/plan-1234abcd.md",
+      key: "k1",
+    })
+    expect(calls[0]!.url).toBe("https://ai.example/api/artifact/sess-1/create")
+    expect(calls[0]!.body).toEqual({ content: "# Plan", format: "markdown", name: "Plan" })
+  })
+
+  test("a missing format is an INVALID_ARGUMENT before any request", async () => {
+    setArtifactEnv()
+    let fetched = false
+    globalThis.fetch = mock(async () => {
+      fetched = true
+      return Response.json({ ok: true })
+    }) as unknown as typeof fetch
+    const { result, json } = await callTool("artifact_create", { content: "x", format: "pdf" })
+    expect(result.isError).toBe(true)
+    expect((json as { error?: { code?: string } }).error?.code).toBe("INVALID_ARGUMENT")
+    expect(fetched).toBe(false)
+  })
+
+  test("falls back to writing the artifact itself when the server has no /create", async () => {
+    setArtifactEnv()
+    const fs = await import("node:fs/promises")
+    const os = await import("node:os")
+    const path = await import("node:path")
+    const workspace = await fs.mkdtemp(path.join(os.tmpdir(), "gh-artifact-fallback-"))
+    try {
+      const calls: Array<{ url: string; body?: unknown }> = []
+      globalThis.fetch = mock(async (url: string | URL | Request, init?: RequestInit) => {
+        calls.push({
+          url: url.toString(),
+          body: typeof init?.body === "string" ? JSON.parse(init.body) as unknown : undefined,
+        })
+        if (url.toString().endsWith("/create")) {
+          return Response.json({ error: { code: "NOT_FOUND", message: "no such route" } }, { status: 404 })
+        }
+        return Response.json({
+          sessionId: "sess-1",
+          key: "k1",
+          viewUrl: "https://ai.example/api/artifact/sess-1/view",
+        })
+      }) as unknown as typeof fetch
+
+      const { result, json } = await callTool("artifact_create", {
+        content: "<html>hi</html>",
+        format: "html",
+        name: "Card",
+        workspace,
+      })
+      expect(result.isError).toBeUndefined()
+      const out = json as { viaFallback?: boolean; path?: string; file?: string }
+      expect(out.viaFallback).toBe(true)
+      expect(out.path).toBe(".aiordie/artifacts/card-<hash>.html".replace("<hash>", out.path!.split("-").pop()!.replace(".html", "")))
+      const written = await fs.readFile(out.file!, "utf8")
+      expect(written).toBe("<html>hi</html>")
+      // The fallback opens the file it just wrote, in the same layout the server uses.
+      expect(calls[1]!.body).toEqual({ file: out.file })
+    } finally {
+      await fs.rm(workspace, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("artifact_browse", () => {
+  test("with no rootId it reports the roots the viewer can read", async () => {
+    setArtifactEnv()
+    globalThis.fetch = mock(async (url: string | URL | Request) => {
+      expect(url.toString()).toBe("https://ai.example/api/artifact/roots")
+      return Response.json({ roots: [{ id: "workspace", mode: "rw" }, { id: "claude", mode: "ro" }] })
+    }) as unknown as typeof fetch
+    const { result, json } = await callTool("artifact_browse", {})
+    expect(result.isError).toBeUndefined()
+    expect((json as { roots: unknown }).roots).toEqual([
+      { id: "workspace", mode: "rw" },
+      { id: "claude", mode: "ro" },
+    ])
+  })
+
+  test("a server without /roots degrades to the workspace-only answer", async () => {
+    setArtifactEnv()
+    globalThis.fetch = mock(async () =>
+      Response.json({ error: "nope" }, { status: 404 })) as unknown as typeof fetch
+    const { result, json } = await callTool("artifact_browse", {})
+    expect(result.isError).toBeUndefined()
+    expect(json).toMatchObject({ roots: [{ id: "workspace", mode: "rw" }] })
+  })
+
+  test("with a rootId it lists the directory and threads paging through", async () => {
+    setArtifactEnv()
+    const seen: string[] = []
+    globalThis.fetch = mock(async (url: string | URL | Request) => {
+      seen.push(url.toString())
+      return Response.json({
+        rootId: "workspace",
+        path: "docs",
+        entries: [{ name: "plan.html", type: "file" }],
+        offset: 0,
+        limit: 50,
+        total: 1,
+        hasMore: false,
+      })
+    }) as unknown as typeof fetch
+    const { result, json } = await callTool("artifact_browse", { rootId: "workspace", path: "docs", limit: 50 })
+    expect(result.isError).toBeUndefined()
+    expect(json).toMatchObject({ rootId: "workspace", path: "docs", total: 1, hasMore: false })
+    expect(seen[0]).toBe("https://ai.example/api/artifact/browse?rootId=workspace&path=docs&limit=50")
+  })
+})
+
+describe("artifact 403 guidance", () => {
+  test("a refused path surfaces the allowed roots so the retry is informed", async () => {
+    setArtifactEnv()
+    globalThis.fetch = mock(async () =>
+      Response.json({
+        error: {
+          code: "OUTSIDE_ROOTS",
+          message: "Access denied: Path is outside the allowed artifact roots",
+          allowedRoots: [{ id: "workspace", mode: "rw" }, { id: "claude", mode: "ro" }],
+        },
+      }, { status: 403 })) as unknown as typeof fetch
+    const { result, json } = await callTool("artifact_open", { file: "/etc/passwd" })
+    expect(result.isError).toBe(true)
+    const error = (json as { error: Record<string, unknown> }).error
+    expect(error.code).toBe("AUTH_FAILED")
+    expect(error.allowedRoots).toEqual([
+      { id: "workspace", mode: "rw" },
+      { id: "claude", mode: "ro" },
+    ])
+    expect(String(error.hint)).toContain("workspace (rw)")
+    expect(String(error.message)).toContain("allowed artifact roots")
+  })
+})
+
+describe("artifact TOO_LARGE guidance", () => {
+  test("a size refusal surfaces the server's numbers instead of a dead end", async () => {
+    setArtifactEnv()
+    globalThis.fetch = mock(async () =>
+      Response.json({
+        error: {
+          code: "TOO_LARGE",
+          message: "artifact is larger than the viewer limit; raise AIORDIE_ARTIFACT_MAX_BYTES",
+          size: 12 * 1024 * 1024,
+          limit: 10 * 1024 * 1024,
+        },
+      }, { status: 413 })) as unknown as typeof fetch
+    const { result, json } = await callTool("artifact_create", { content: "<html>x</html>", format: "html" })
+    expect(result.isError).toBe(true)
+    const error = (json as { error: Record<string, unknown> }).error
+    // A 413 is not "the upstream broke": the same body will fail forever, so the
+    // code has to be distinct and non-retryable or a model retries in a loop.
+    expect(error.code).toBe("TOO_LARGE")
+    expect(error.retryable).toBe(false)
+    expect(error.status).toBe(413)
+    expect(error.size).toBe(12 * 1024 * 1024)
+    expect(error.limit).toBe(10 * 1024 * 1024)
+    expect(String(error.hint)).toContain("12.0 MB")
+    expect(String(error.hint)).toContain("10.0 MB")
+    expect(String(error.hint)).toContain("AIORDIE_ARTIFACT_MAX_BYTES")
   })
 })

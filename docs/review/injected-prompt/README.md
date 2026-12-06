@@ -67,7 +67,7 @@ Toolbelt awareness line           (first append, higher)
 Peer-awareness snippet            (last append, lowest)
 ```
 
-(ARTIFACT is present only when `AIORDIE_SESSION_ID` is set; toolbelt only when `toolbeltEnabled()` and the tool list is non-empty; the peer snippet's contents vary with the live catalog.)
+(ARTIFACT is present only when `artifactToolsEnabled()` holds, i.e. the ai-or-die env trio; toolbelt only when `toolbeltEnabled()` and the tool list is non-empty; the peer snippet's contents vary with the live catalog.)
 
 ### Double-exposure map (what the MAIN agent sees twice)
 

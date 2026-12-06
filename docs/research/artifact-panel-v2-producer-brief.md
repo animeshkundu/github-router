@@ -1,6 +1,12 @@
 # Artifact Panel v2 — Producer-Side Research & Design Brief
 
-Status: research (read-only investigation, no code changed)
+Status: research (read-only investigation, no code changed). **Historical: superseded by the shipped
+surface.** The brief describes the 4-tool pre-v2 producer. `src/lib/artifact/tools.ts` now exposes ten
+tools (`artifact_open`, `artifact_create`, `artifact_browse`, `artifact_update`, `artifact_refresh`,
+`artifact_await`, `artifact_dismiss`, `artifact_reply`, `artifact_end`, `artifact_poll`) against an
+ai-or-die that owns an artifact root registry, a server-side `POST /create`, and bounded reads. Read it
+for the gap analysis, not for the current contract; `docs/architecture/artifact-panel-v2-contract.md` in
+the consumer repo and `docs/review/mcp/artifact/*.md` here are authoritative.
 Date: 2026-07-02
 Repos on this machine: github-router master @ c8b9443 (PRODUCER), ai-or-die main @ 68ef947 (CONSUMER)
 Scope: the github-router PRODUCER side of the ai-or-die artifact review panel. Consumer contract quoted from ai-or-die for grounding; the consumer instance owns its side.

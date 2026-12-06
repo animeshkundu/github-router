@@ -7,6 +7,7 @@ export type ArtifactErrorCode =
   | "AUTH_FAILED"
   | "NOT_FOUND"
   | "TIMEOUT"
+  | "TOO_LARGE"
   | "UPSTREAM_ERROR"
   | "INVALID_RESPONSE"
   | "INVALID_REQUEST"
@@ -56,6 +57,50 @@ export interface ArtifactOpenResponse {
   sessionId: string
   key: string
   viewUrl: string
+  version?: number
+  rootId?: string
+}
+
+/** One artifact root as `GET /roots` reports it: an id and a capability, never
+ *  an absolute host path. */
+export interface ArtifactRoot {
+  id: string
+  mode: "rw" | "ro" | string
+}
+
+export interface ArtifactRootsResponse {
+  roots: ArtifactRoot[]
+}
+
+export interface ArtifactBrowseEntry {
+  name: string
+  type: "dir" | "file" | "other" | string
+}
+
+export interface ArtifactBrowseResponse {
+  rootId: string
+  path: string
+  entries: ArtifactBrowseEntry[]
+  offset: number
+  limit: number
+  total: number
+  hasMore: boolean
+}
+
+/** Result of POST /create: the server wrote the file where IT can read it. */
+export interface ArtifactCreateResponse {
+  ok: boolean
+  created: boolean
+  sessionId: string
+  key: string
+  version: number
+  viewUrl: string
+  rootId: string
+  /** Root-relative path (`docs/x.html` style) for later references. */
+  path: string
+  /** Absolute path on the host that wrote it. */
+  file: string
+  format: "html" | "markdown"
 }
 
 export interface ArtifactUpdateResponse {
@@ -191,14 +236,91 @@ export class ArtifactClient {
   }
 
   /**
-   * Replace the current review's content. Exactly one of `file` | `html` (the
-   * caller-facing tool enforces that). `html` is written by the SERVER to the
-   * review's existing sandboxed file, so `html` with no existing review is an
-   * INVALID_REQUEST from the server. Retried with a stable idempotency key.
+   * The roots this ai-or-die will serve artifacts from, as `{id, mode}` pairs.
+   * Ids and capabilities only — the server never returns absolute host paths.
+   * Single-shot: cheap, side-effect free, and answered from a prebuilt registry.
+   *
+   * An ai-or-die old enough not to have `GET /roots` answers 404; callers treat
+   * that as "unknown roots" and fall back to the workspace path they already know.
+   */
+  roots(signal?: AbortSignal): Promise<ArtifactRootsResponse> {
+    return this.requestOnce<ArtifactRootsResponse>({
+      method: "GET",
+      pathname: "/api/artifact/roots",
+      signal,
+    })
+  }
+
+  /**
+   * List ONE directory of an artifact root. Not recursive by design: a deep walk
+   * over `~/.claude` would enumerate transcripts the caller never asked for, and
+   * paging keeps a 10k-entry dotdir from becoming one giant response.
+   */
+  browse(
+    opts: { rootId: string; path?: string; limit?: number; offset?: number; signal?: AbortSignal },
+  ): Promise<ArtifactBrowseResponse> {
+    return this.requestOnce<ArtifactBrowseResponse>({
+      method: "GET",
+      pathname: "/api/artifact/browse",
+      query: {
+        rootId: opts.rootId,
+        path: opts.path,
+        limit: opts.limit === undefined ? undefined : String(opts.limit),
+        offset: opts.offset === undefined ? undefined : String(opts.offset),
+      },
+      signal: opts.signal,
+    })
+  }
+
+  /**
+   * Create a NEW artifact. The SERVER decides where it goes (inside a writable
+   * root it owns), so the write cannot land outside the viewer's reach — which is
+   * exactly the failure the caller used to hit by guessing a path and calling
+   * `open`. Content-addressed on the server: resending identical content is a
+   * no-op, so a retry is safe even without an idempotency key.
+   */
+  create(
+    opts: {
+      content: string
+      format: "html" | "markdown"
+      name?: string
+      title?: string
+      root?: string
+      signal?: AbortSignal
+    },
+  ): Promise<ArtifactCreateResponse> {
+    const body: Record<string, unknown> = { content: opts.content, format: opts.format }
+    if (opts.name) body.name = opts.name
+    if (opts.title) body.title = opts.title
+    if (opts.root) body.root = opts.root
+    return this.withRetry(
+      () =>
+        this.requestOnce<ArtifactCreateResponse>({
+          method: "POST",
+          pathname: this.path("/create"),
+          body,
+          signal: opts.signal,
+        }),
+      TRANSIENT_RETRIES,
+      opts.signal,
+    )
+  }
+
+  /**
+   * Replace the current review's content. Exactly one of `html` | `markdown` for
+   * the tool surface (`file` remains for non-tool callers, and can only name the
+   * review's own target). The content is written by the SERVER to the review's
+   * existing sandboxed file, so content with no existing review is an
+   * INVALID_REQUEST from the server, and a format that does not match the target
+   * (html onto a markdown file or vice versa) is `400 FORMAT_MISMATCH`. The
+   * review's TARGET IS IMMUTABLE: passing a `file` that is not the open target is
+   * `409 TARGET_IMMUTABLE`, and retargeting is `open`, not `update`. Retried with
+   * a stable idempotency key.
    */
   update(opts: {
     file?: string
     html?: string
+    markdown?: string
     idempotencyKey?: string
     signal?: AbortSignal
   }): Promise<ArtifactUpdateResponse> {
@@ -206,6 +328,7 @@ export class ArtifactClient {
     const body: Record<string, unknown> = {}
     if (opts.file !== undefined) body.file = opts.file
     if (opts.html !== undefined) body.html = opts.html
+    if (opts.markdown !== undefined) body.markdown = opts.markdown
     return this.withRetry(
       () =>
         this.requestOnce<ArtifactUpdateResponse>({
@@ -537,6 +660,18 @@ async function mapHttpError(response: Response): Promise<ArtifactError> {
       code: "TIMEOUT",
       message: `artifact API request timed out (${response.status})${suffix}`,
       retryable: true,
+      status: response.status,
+      detail,
+    })
+  }
+  // A 413 tagged with a TOO_LARGE code (e.g. a document over the viewer cap) is a
+  // distinct, non-retryable client error: the same body will fail forever, so
+  // retrying is pointless and "upstream error" hides what actually happened.
+  if (response.status === 413 || detailToCode(detail)?.toUpperCase() === "TOO_LARGE") {
+    return new ArtifactError({
+      code: "TOO_LARGE",
+      message: `artifact is larger than the viewer accepts (${response.status})${suffix}`,
+      retryable: false,
       status: response.status,
       detail,
     })

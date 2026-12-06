@@ -13,10 +13,10 @@ Verified against `src/lib/claude-md-injection.ts`, `src/lib/peer-mcp-personas.ts
 | # | Block | Constant / builder | CLAUDE.md position | Also on system prompt? | Gate |
 |---|---|---|---|---|---|
 | 1 | OPERATING_DEFAULTS_DIRECTIVE | `claude-md-injection.ts:112-137` | top | Yes — DIGEST leads the single `--append-system-prompt` (`claude.ts:1123-1128`) | unconditional |
-| 2 | STYLE_DIRECTIVE | `claude-md-injection.ts:75-80` | top (below #1) | No | best-effort, default path |
-| 3 | ARTIFACT_PANEL_DIRECTIVE | `claude-md-injection.ts:48-60` | top (only in ai-or-die tab) | No | `artifactToolsEnabled()` (ai-or-die env trio) |
+| 2 | STYLE_DIRECTIVE | `claude-md-injection.ts:93-98` | top (below #1) | No | best-effort, default path |
+| 3 | ARTIFACT_PANEL_DIRECTIVE | `claude-md-injection.ts:70-78` (builder; markers at `:51-53`) | top (only in ai-or-die tab) | No | `artifactToolsEnabled()` (ai-or-die env trio) |
 | 4 | Toolbelt awareness line | `toolbelt/index.ts:89-97` | bottom | No | `toolbeltEnabled()` + non-empty tool list |
-| 5 | Peer-awareness inventory | `buildPeerAwarenessSnippet`, `peer-mcp-personas.ts:555-666` | bottom | A ~300-tok SUMMARY (`buildPeerAwarenessSummary`) rides after the digest (`claude.ts:1123-1128`) | codex-mcp block; contents gated per live catalog |
+| 5 | Peer-awareness inventory | `buildPeerAwarenessSnippet`, `peer-mcp-personas.ts:638-987` | bottom | A ~300-tok SUMMARY (`buildPeerAwarenessSummary`) rides after the digest (`claude.ts:1123-1128`) | codex-mcp block; contents gated per live catalog |
 
 Two blocks reach the main agent on both surfaces (OPERATING_DEFAULTS as full-in-CLAUDE.md / digest-in-system-prompt; peer inventory as full-in-CLAUDE.md / summary-in-system-prompt). The marker fences are HTML comments (`<!-- gh-router ... -->`), and Anthropic's memory doc confirms **block-level HTML comments are stripped before injection** — so the fences cost zero context tokens. Good.
 
@@ -84,7 +84,7 @@ Four clauses, two verdicts.
 
 So the full playbook in CLAUDE.md duplicates the skill and violates the move-procedures-to-skills guidance. Recommendation: **trim to a pointer** — one or two lines ("You are in an ai-or-die tab; default to an HTML artifact in the `mcp__<peers>__artifact_*` panel for anything the user should review before you proceed. The `gh-artifact-review` skill carries the playbook.") and let the skill carry the mechanics. This also shrinks the highest-salience top-of-file region.
 
-(The sibling `artifact-panel-directive.md` separately flags the hardcoded `mcp__peers__` prefix / group-key drift; the current source parameterizes on `peersKey` at `claude-md-injection.ts:48-49` and the caller passes `groupKeys.peers` at `claude.ts:816`, so that specific finding appears resolved. Not re-litigated here.)
+(The sibling `artifact-panel-directive.md` separately flags the hardcoded `mcp__peers__` prefix / group-key drift; the source now parameterizes on `peersKey` at `claude-md-injection.ts:70-71` and the caller passes `groupKeys.peers` at `claude.ts:2048`, so that finding is resolved. Not re-litigated here.)
 
 ### 4. Toolbelt awareness line
 

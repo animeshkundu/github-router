@@ -4,7 +4,7 @@
 
 - **What**: A single sentence advertising which curated CLI tools (`rg`, `fd`, `jq`, `sd`, `ast-grep`/`sg`, `yq`, ...) were materialized onto the spawned agent's PATH, so the model calls them as native binaries instead of falling back to slower built-ins.
 - **Builder**: `buildToolbeltAwareness(commands)`, `src/lib/toolbelt/index.ts:89-97`.
-- **Injected via**: mirrored CLAUDE.md only, appended at the bottom by `appendToolbeltAwarenessToMirroredClaudeMd`, `src/lib/claude-md-injection.ts:713-723`, called from `src/claude.ts:470`.
+- **Injected via**: mirrored CLAUDE.md only, appended at the bottom by `appendToolbeltAwarenessToMirroredClaudeMd`, `src/lib/claude-md-injection.ts:1734-1744`, called from `src/claude.ts:470`.
 - **Surfaces**: CLAUDE.md `<claudeMd>` wrapper only. It reaches the main agent and every descendant (Agent-tool subagents, agent-teams teammates) that inherits `CLAUDE_CONFIG_DIR`. It does NOT ride `--append-system-prompt`.
 - **Gate**: `toolbeltEnabled()` (`src/claude.ts:463`) AND a non-empty command list (`buildToolbeltAwareness` returns `null` when `commands.length === 0`, and the caller guards `if (toolbeltLine)` at `claude.ts:468`). Only tools NOT already on the user's PATH are listed (gap-fill), so the line names exactly what the proxy added.
 - **Position in final order**: appended before the peer-awareness block, so it sits just below the user's own CLAUDE.md content (see the README order map).
@@ -47,7 +47,7 @@ Fast CLI tools are available on your PATH; prefer them when applicable: rg (fast
 
 ## Findings + verdict
 
-**Finding 1 (documentation defect, flag):** The docstring on `appendToolbeltAwarenessToMirroredClaudeMd` at `src/lib/claude-md-injection.ts:709-710` states:
+**Finding 1 (documentation defect, flag):** The docstring on `appendToolbeltAwarenessToMirroredClaudeMd` at `src/lib/claude-md-injection.ts:1730-1732` states:
 
 > "The main agent gets the same line via `--append-system-prompt`."
 

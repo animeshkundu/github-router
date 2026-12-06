@@ -2029,11 +2029,17 @@ export const claude = defineCommand({
         }
 
         // Default-on plan review in the artifact panel: when inside an ai-or-die
-        // tab (AIORDIE_SESSION_ID set), the artifact_* tools reach a real review
-        // panel, so materialize the gh-artifact-review skill and steer the agent
-        // to open plans there by default. Skill is written here (not in
-        // INJECTED_SKILLS) so it only appears inside a tab; the CLAUDE.md
-        // directive reaches descendants. Both best-effort.
+        // tab, the artifact_* tools reach a real review panel, so materialize the
+        // gh-artifact-review skill and steer the agent to open plans there by
+        // default. Skill is written here (not in INJECTED_SKILLS) so it only
+        // appears inside a tab; the CLAUDE.md directive reaches descendants.
+        // Both best-effort.
+        //
+        // Gated on `artifactAvailable` (the full trio), NOT on
+        // `AIORDIE_SESSION_ID` alone: the skill's whole loop calls
+        // `mcp__<peers>__artifact_*`, which `artifactToolsEnabled()` hides when
+        // BASE_URL or TOKEN is missing. Materializing it in that state would
+        // teach the model a playbook whose every step fails.
         if (artifactAvailable) {
           const artifactReviewSkill = buildArtifactReviewSkill(groupKeys.peers)
           await writeInjectedSkill(artifactReviewSkill.name, artifactReviewSkill.md)

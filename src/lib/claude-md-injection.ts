@@ -72,8 +72,9 @@ function ARTIFACT_PANEL_DIRECTIVE(peersKey = "peers"): string {
   return "## Review in the artifact panel (HTML by default)\n\n"
     + `You are running inside an ai-or-die tab, so the \`${toolPrefix}*\` tools drive a live human-review panel. `
     + "Default to opening a self-contained HTML artifact for anything the user should review before you proceed: plans, design proposals, comparisons / trade-offs, decisions that need their input, diagrams, tables, code diffs, and reports. "
+    + `Pass the content inline to \`${toolPrefix}create\` and the server puts it somewhere the panel can always read; use \`${toolPrefix}open\` only for a file that already exists, and \`${toolPrefix}browse\` when you do not know where that file lives. `
     + "Plan-mode plans are auto-rendered to HTML and opened for you; skip the panel only for trivial one-line answers. "
-    + `Run the \`gh-artifact-review\` skill for the full playbook: HTML + design conventions, the \`${toolPrefix}open\` / \`${toolPrefix}await\` (pass back the \`cursor\`) / \`${toolPrefix}reply\` / \`${toolPrefix}end\` loop, and the \`data-aod-*\` interactive controls.`
+    + `Run the \`gh-artifact-review\` skill for the full playbook: HTML + design conventions, the \`${toolPrefix}create\` / \`${toolPrefix}await\` (pass back the \`cursor\`) / \`${toolPrefix}update\` / \`${toolPrefix}reply\` / \`${toolPrefix}end\` loop, and the \`data-aod-*\` interactive controls.`
 }
 
 // Back-compat aliases used by existing tests. The peer block's
@@ -1745,8 +1746,9 @@ export async function appendToolbeltAwarenessToMirroredClaudeMd(
 /**
  * Prepend the artifact-panel review directive to the TOP of the mirrored
  * CLAUDE.md so plans/artifacts are reviewed in the ai-or-die panel by default.
- * Gated by the caller on AIORDIE_SESSION_ID (only useful inside a tab). Separate
- * marker fence; best-effort like the style/peer blocks.
+ * Gated by the caller on `artifactToolsEnabled()` (the full tab env trio, not
+ * `AIORDIE_SESSION_ID` alone: the directive names tools that predicate hides).
+ * Separate marker fence; best-effort like the style/peer blocks.
  */
 export async function prependArtifactPanelDirectiveToMirroredClaudeMd(
   peersKey = "peers",

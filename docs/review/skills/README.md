@@ -18,8 +18,8 @@ right moment, so it is the highest-leverage text in the whole skill.
 - Writer: `src/lib/injected-skills/write.ts` (mirror-only guard, atomic temp+rename,
   warn-and-continue, `VALID_SKILL_NAME` kebab allowlist).
 - Gates: `src/claude.ts:670-747` (worker-gated skills + first-mate filter),
-  `src/claude.ts:753-772` (operator guard), `src/claude.ts:807-827`
-  (`gh-artifact-review`, gated on `AIORDIE_SESSION_ID` only); capability predicates in
+  `src/claude.ts:753-772` (operator guard), `src/claude.ts:2043-2064`
+  (`gh-artifact-review`, gated on `artifactToolsEnabled()`); capability predicates in
   `src/lib/mcp-capabilities.ts:99-218`.
 - Tests: `tests/injected-skills.test.ts` (structural + body-substring), and
   `tests/injected-skills-drift.test.ts` (MCP-tool-name drift). Neither pins description
@@ -35,7 +35,7 @@ right moment, so it is the highest-leverage text in the whole skill.
 | `gh-worker` | `workerToolsEnabled()` | 279 | **No** (2nd person) | Second-person voice ("without blocking your turn"); a live render anomaly was reported by the team lead (see below). |
 | `gh-first-mate` | `workerToolsEnabled()` AND `agentToolsEnabled()` | 253 | Yes | **No explicit WHEN clause** in the description; omits the body's load-bearing foundation-first and scoped-work mandates. |
 | `gh-first-mate-scaffold` | `workerToolsEnabled()` AND `agentToolsEnabled()` | 73 | Imperative | **Vague + imperative** ("Seed a..."); no concrete trigger term. Closest to the "Helps with X" anti-pattern. |
-| `gh-artifact-review` | `AIORDIE_SESSION_ID` set (write) vs `artifactToolsEnabled()` trio (runtime) | 390 | Imperative | Imperative mood, but carries an explicit concrete "Use when..." trigger. Gate/capability mismatch (see below). |
+| `gh-artifact-review` | `artifactToolsEnabled()` trio, one predicate for the write and the runtime tools | 390 | Imperative | Imperative mood, but carries an explicit concrete "Use when..." trigger. Gate/capability mismatch (see below). |
 
 All seven descriptions are comfortably under the 1024-char Anthropic ceiling and the
 1536-char Claude Code truncation point for description+when_to_use.
@@ -90,17 +90,17 @@ nulled description silently disables auto-invocation while leaving the on-disk f
 healthy — the tests would pass throughout. The second-person voice is a separate,
 confirmed on-disk issue independent of the render anomaly.
 
-### 4. The `gh-artifact-review` gate/capability mismatch (Important)
+### 4. The `gh-artifact-review` gate/capability mismatch (RESOLVED)
 
-The skill file is written whenever `AIORDIE_SESSION_ID` is set (`src/claude.ts:807`), but
-the runtime `mcp__peers__artifact_*` tools it steers toward are gated by
-`artifactToolsEnabled()` (`src/lib/mcp-capabilities.ts:212-217`), which requires the full
-trio: `AIORDIE_BASE_URL` **and** `AIORDIE_TOKEN` **and** `AIORDIE_SESSION_ID`. So a session
-with `AIORDIE_SESSION_ID` set but either of the other two missing will discover a skill
-whose entire loop calls tools that fail with an isError envelope. The skill's own "Honest
-limits" section does tell the model to report tool errors verbatim, which softens the blow,
-but the cleaner fix is to align the write gate with `artifactToolsEnabled()` so the skill is
-only materialized when its tools will actually work.
+The skill file used to be written whenever `AIORDIE_SESSION_ID` alone was set, while the
+runtime `mcp__peers__artifact_*` tools it steers toward are gated by `artifactToolsEnabled()`
+(`src/lib/mcp-capabilities.ts:845-849`), which requires the full trio: `AIORDIE_BASE_URL`
+**and** `AIORDIE_TOKEN` **and** `AIORDIE_SESSION_ID`. A session with `AIORDIE_SESSION_ID` set
+but either of the other two missing would discover a skill whose entire loop calls tools that
+fail with an isError envelope. The write is now gated on `artifactAvailable` —
+`artifactToolsEnabled()`, computed once at `src/claude.ts:1179` and used for the write at
+`:2043` — so the skill, the CLAUDE.md directive, and the ExitPlanMode auto-open hook appear
+only when the loop can actually run.
 
 ### 5. No test pins description quality (Suggestion)
 
