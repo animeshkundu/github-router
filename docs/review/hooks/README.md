@@ -26,7 +26,7 @@ All are registered in `src/claude.ts` into `<CLAUDE_CONFIG_DIR>/settings.json` v
 | 2 | `PreToolUse` · `^mcp__<workersKey>__(explore\|implement\|review\|plan\|test)$` (adds `\|browse` when the browse agent is on) | `internal-worker-guard` | `workerToolsEnabled()` + `injected.ok` (`src/claude.ts:711-740`) | deny-reason only | [pretooluse-workers-guard](./pretooluse-workers-guard.md) |
 | 3 | `PreToolUse` · `mcp__workers__.*\|mcp__orchestrate__.*` | `internal-first-mate-guard` | `agentToolsEnabled()` / `--agents` (`src/claude.ts:753-772`) | deny-reason only | [pretooluse-operator-guard](./pretooluse-operator-guard.md) |
 | 4 | `SessionStart` + `SessionEnd` · none | `internal-session-bind` | `AIORDIE_CLAUDE_BIND` set (`src/claude.ts:790-799`) | none (side-effect) | [session-bind](./session-bind.md) |
-| 5 | `PostToolUse` · `ExitPlanMode` | `internal-artifact-open` | `AIORDIE_SESSION_ID` set (`src/claude.ts:819-826`) | none (side-effect) | [posttooluse-artifact-open](./posttooluse-artifact-open.md) |
+| 5 | `PostToolUse` · `ExitPlanMode` | `internal-artifact-open` | `artifactToolsEnabled()` (`src/claude.ts:2043-2064`) | none (side-effect) | [posttooluse-artifact-open](./posttooluse-artifact-open.md) |
 | 6 | `Stop` · none | `internal-stop-hook` | per-repo consent (`src/claude.ts:829-995`) | block-reason only | [stop-structural-gate](./stop-structural-gate.md) |
 | 7 | (spawned by #6) detached | `internal-stop-review` | `stopReviewEnabled()` + runtime wired (`src/internal-stop-hook.ts:213`) | findings → next prompt | [stop-review-detached](./stop-review-detached.md) |
 
@@ -45,11 +45,7 @@ turn N:
         │
    ExitPlanMode (plan-mode turns only)
         │  #5 PostToolUse → opens the plan in the ai-or-die panel
-        │  ┌─────────────────────────────────────────────────────────┐
-        │  │ GAP: no cross-lab peer review fires before a plan        │
-        │  │ finalizes. The planned PreToolUse(ExitPlanMode) review   │
-        │  │ hook (codex-mcp-config.ts:193-194) was never shipped.    │
-        │  └─────────────────────────────────────────────────────────┘
+        │  #5+ PostToolUse → also an advisory, bounded cross-lab plan review
         ▼
   Stop  ── #6 structural gate: typecheck/test/lint + gate-weakening scan
         │        exit 2 blocks the stop (max 2/prompt); exit 0 allows
@@ -62,9 +58,9 @@ turn N+1:
   UserPromptSubmit  ── #1 surfaces #7's findings NON-authoritatively, then re-steers
 ```
 
-Two review moments matter for the floor, and the current wiring covers only one of them at the output end:
+Two review moments matter for the floor, and both are now covered:
 
-- **Before a plan finalizes** (`ExitPlanMode`): the strongest, cheapest leverage point: catch a wrong plan before any code is written. Currently NO review fires here. The team's own code comment names the contingency (`src/lib/codex-mcp-config.ts:193-194`): if the `peer-review-coordinator` subagent's proactive-delegation reliability falls under 7/10, flip a default-on `PreToolUse(ExitPlanMode)` peer-review hook. That hook was never built; plan-review currently depends entirely on the model choosing to call the coordinator subagent (~60% reliable per the same comment).
+- **Before a plan finalizes** (`ExitPlanMode`): the strongest, cheapest leverage point: catch a wrong plan before any code is written. This is now covered: the advisory plan-review hook (`src/claude.ts:2066-2078`) fires on every finalized plan, bounded and fail-open. The team's own code comment names the contingency (`src/lib/codex-mcp-config.ts:193-194`): if the `peer-review-coordinator` subagent's proactive-delegation reliability falls under 7/10, flip a default-on `PreToolUse(ExitPlanMode)` peer-review hook. That hook was never built; plan-review currently depends entirely on the model choosing to call the coordinator subagent (~60% reliable per the same comment).
 - **Before done** (`Stop`): covered by the deterministic gate (#6, hard blocker) + the advisory detached review (#7, non-blocking). This is the monotone design from [`docs/hook-v2-design.md`](../../hook-v2-design.md): a blocking LLM reviewer was rejected twice in 3-lab review as non-monotone (it coerces the model into degrading correct code under a confident-wrong test).
 
 ## Intelligent-hook design synthesis

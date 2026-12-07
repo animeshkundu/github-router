@@ -3,7 +3,7 @@
 ## Identity
 
 - **What**: A short writing / communication style directive that steers every spawned agent's prose output: be concise, use a natural human voice, no em dashes, and never attribute work to Claude / AI / LLM / Anthropic anywhere.
-- **Constant**: `STYLE_DIRECTIVE`, `src/lib/claude-md-injection.ts:73-78`.
+- **Constant**: `STYLE_DIRECTIVE`, `src/lib/claude-md-injection.ts:93-98`.
 - **Injected via**: mirrored CLAUDE.md only, prepended at the TOP by `prependStyleDirectiveToMirroredClaudeMd`, `claude-md-injection.ts:674-684`, called from `src/claude.ts:1057`.
 - **Surfaces**: CLAUDE.md `<claudeMd>` wrapper only. Reaches the main agent and every descendant that inherits `CLAUDE_CONFIG_DIR` (Agent-tool subagents, agent-teams teammates). It does NOT ride `--append-system-prompt`.
 - **Gate**: runs inside the codex-mcp wiring block (the `try` that ends at `claude.ts:1064`), so it is present on the default path. It is best-effort (warn-and-continue) like its sibling prepends.
@@ -11,7 +11,7 @@
 
 ## Text (verbatim)
 
-`src/lib/claude-md-injection.ts:73-78`:
+`src/lib/claude-md-injection.ts:93-98`:
 
 ```
 Write concisely without losing detail. Use a natural human voice. Avoid em dashes. Do not attribute work to Claude, AI, LLM, or Anthropic anywhere (commits, PRs, issues, code, comments, docs).

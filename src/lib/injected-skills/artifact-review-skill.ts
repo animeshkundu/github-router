@@ -16,10 +16,18 @@ Use this when you finish a plan or produce something a user should review and yo
 
 ## Default: present HTML, not raw markdown
 
-HTML is the canonical review artifact — it renders richly and is annotatable element-by-element. When the content is anything visual or structured (a comparison, table, diagram, diff, dashboard, or a plan you want to look polished), **author a self-contained \`.html\` file** (inline CSS, no external deps, readable typography) and open THAT.
+HTML is the canonical review artifact — it renders richly and is annotatable element-by-element. When the content is anything visual or structured (a comparison, table, diagram, diff, dashboard, or a plan you want to look polished), **author self-contained HTML** (inline CSS, no external deps, readable typography) and open THAT.
 
 - Plan-mode plans: the panel auto-opens them already rendered to HTML — you do not need to convert them by hand.
 - Do not paste raw markdown into an \`.html\`; write real HTML (headings, lists, tables, \`<pre>\` for code). Opening a raw \`.md\` still renders, but a purpose-built HTML artifact reads better and annotates cleanly.
+
+## Two ways to get content into the panel
+
+- **\`${toolPrefix}create\`** — pass the content inline (\`content\` + \`format: "html" | "markdown"\` + a short \`name\`). The server decides where the file goes, inside a root the panel can always read, and opens it. This is the default when you are authoring something for review: no path to invent, no \`open\` that fails because the file landed outside the workspace. Content-addressed, so sending the same content again reuses the same file.
+- **\`${toolPrefix}open\`** — point the panel at a file that already exists (a plan on disk, a diff you wrote, a generated report). Prefer a workspace-relative path (\`docs/plan.html\`) or an absolute one; \`~\` expands.
+
+Unsure where a file lives? \`${toolPrefix}browse\` with no \`rootId\` lists the roots the panel can read (and whether each is writable); with a \`rootId\` it lists one directory, paged, dotfiles included.
+
 
 ## When to reach for an artifact
 
@@ -40,12 +48,12 @@ Artifacts stay portable (they must render identically opened standalone), so do 
 
 ## Loop
 
-1. Open: \`${toolPrefix}open\` with the absolute path of the \`.html\` (or the file). Pass \`mode:"interactive"\` when the HTML carries \`data-aod-*\` action controls (below). Relay the returned \`viewUrl\` and tell the user to review in the panel.
+1. Open: \`${toolPrefix}create\` with the HTML content (or \`${toolPrefix}open\` when the file already exists). Pass \`mode:"interactive"\` to \`open\` when the HTML carries \`data-aod-*\` action controls (below). Relay the returned \`viewUrl\` and tell the user to review in the panel.
 2. Drain: \`${toolPrefix}await\`. It long-holds for the human's next events and returns \`{events, status, cursor}\`. **Pass the returned \`cursor\` on your next call** so you only receive newer events; if \`events\` is empty, call again with that cursor.
 3. Act on each event by \`kind\`:
    - \`comment\` — a free-text note anchored to the artifact (\`selector\`, quoted \`text\`, \`sourceLine\`); apply the requested change at that exact spot.
    - \`action\` — the human clicked a control you emitted (\`action\` verb, \`elementId\`, optional \`value\`; a multi-select submit arrives as one action carrying the selected set). Do what the verb means (approve a step, choose an option, apply a toggle set).
-4. Reply: \`${toolPrefix}reply\` with a concise summary of what you changed. Optionally \`${toolPrefix}update({file})\` or \`({html})\` to replace the artifact content in place, or \`${toolPrefix}refresh\` to reload it from disk.
+4. Reply: \`${toolPrefix}reply\` with a concise summary of what you changed. Optionally \`${toolPrefix}update\` with the revised content in place (\`html\`, or \`markdown\` when the open artifact is a \`.md\`; a mismatch is rejected), or \`${toolPrefix}refresh\` to reload it after an out-of-band edit. The open review's TARGET IS FIXED: to review a different file, \`${toolPrefix}open\` it (the old \`artifact_update({file})\` retarget is gone).
 5. Repeat 2-4 until the user is satisfied; then \`${toolPrefix}end\`. Use \`${toolPrefix}dismiss\` to hide the panel while keeping the review alive (queued feedback preserved) if the user wants it out of the way without ending.
 
 ### Push arrival (you do not have to be polling)
@@ -70,6 +78,7 @@ To let the human act on the artifact (not just comment), emit declarative contro
 ## Honest limits
 
 - If a tool errors (e.g. \`NOT_IN_AIORDIE_TAB\`, \`UNREACHABLE\`, \`INVALID_REQUEST\`), report the code/message verbatim; do not claim the panel opened.
+- The viewer caps artifact size (10 MB by default). Over the cap a create or update comes back \`TOO_LARGE\` with \`size\` and \`limit\` in bytes: shrink the artifact or ask the user to raise \`AIORDIE_ARTIFACT_MAX_BYTES\` on ai-or-die. A refusal means the panel is NOT showing the new content, so never report it as opened.
 - The panel is a review surface, not an approver: outward/irreversible actions still need explicit user confirmation.
 `,
   }

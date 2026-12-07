@@ -27,7 +27,7 @@ Grouped by surface type. Each row: item · one-line function · gate/condition �
 | browser | act, observe, extract, navigate, open_tab, screenshot (lead) + 13 power primitives | Drive a real Chrome/Edge browser via MV3 extension | `--browse` (6 lead); power primitives need `--power-browse`; observe/extract need compressor | [mcp/browser/](./mcp/browser/) |
 | fleet | list_instances, list_sessions, read_session, session_status, send_message, send_keys, respond, create_session, stop_session, await_turn, drive_task, read_file, list_dir, search, git_show | Control remote ai-or-die fleet instances / sessions | `--fleet` / `capability:"fleet"` | [mcp/fleet/](./mcp/fleet/) |
 | first-mate | start_mission, scaffold_repo, advance, board, merge_pr, close_pr, mark_ready, add_units, abandon_mission, mission_status | Drive GitHub cloud coding agents (missions, PR operator) | `--agents` + GitHub agent token / `capability:"agents"` | [mcp/first-mate/](./mcp/first-mate/) |
-| artifact | artifact_open, update, refresh, await, dismiss, reply, end, poll | Live human-review panel (open, drain feedback, revise, end) | `capability:"artifact"` (ai-or-die tab env trio) | [mcp/artifact/](./mcp/artifact/) |
+| artifact | artifact_open, artifact_create, artifact_browse, artifact_update, artifact_refresh, artifact_await, artifact_dismiss, artifact_reply, artifact_end, artifact_poll | Live human-review panel (author, place, drain feedback, revise, end) | `capability:"artifact"` (ai-or-die tab env trio) | [mcp/artifact/](./mcp/artifact/) |
 
 Full per-tool manifest with `file:line` and per-tool models in [`mcp/README.md`](./mcp/README.md). Naming note: `codex_implementer` (peers group) is not a live HTTP tool on the `tools/list` surface; its only real entry point is the `codex-implementer` subagent, which routes to a stdio Codex CLI under `--codex-cli`. The `mcp__peers__codex_implementer` HTTP path 404s, so the underscored tool name appears in the table for completeness but the dashed subagent name is what a session actually invokes (see finding S6 below).
 
@@ -39,7 +39,7 @@ Full per-tool manifest with `file:line` and per-tool models in [`mcp/README.md`]
 | 2 | `PreToolUse` · raw `mcp__workers__*` | Deny raw worker call from main agent, redirect to `worker-*` dispatcher | `workerToolsEnabled()` + injected | [pretooluse-workers-guard](./hooks/pretooluse-workers-guard.md) |
 | 3 | `PreToolUse` · `mcp__workers__*` / `mcp__orchestrate__*` | Operator-mode block by prefix (steers to cloud agents) | `--agents` | [pretooluse-operator-guard](./hooks/pretooluse-operator-guard.md) |
 | 4 | `SessionStart` + `SessionEnd` | Bind the session to the ai-or-die tab (side-effect); one hook registered on both events | `AIORDIE_CLAUDE_BIND` set | [session-bind](./hooks/session-bind.md) |
-| 5 | `PostToolUse` · `ExitPlanMode` | Open the finalized plan in the ai-or-die panel | `AIORDIE_SESSION_ID` set | [posttooluse-artifact-open](./hooks/posttooluse-artifact-open.md) |
+| 5 | `PostToolUse` · `ExitPlanMode` | Open the finalized plan in the ai-or-die panel | `artifactToolsEnabled()` (ai-or-die env trio) | [posttooluse-artifact-open](./hooks/posttooluse-artifact-open.md) |
 | 6 | `Stop` | Structural gate: typecheck/test/lint + gate-weakening scan; blocks stop (max 2/prompt) | per-repo consent | [stop-structural-gate](./hooks/stop-structural-gate.md) |
 | 7 | (detached, spawned by #6) | gpt-6-sol review of the live tree vs the user ask on a green gate → findings for next turn | `stopReviewEnabled()` + green gate + diff | [stop-review-detached](./hooks/stop-review-detached.md) |
 
@@ -55,7 +55,7 @@ All four non-guard hooks stand down inside any subagent/teammate context; the tw
 | gh-worker | How to run workers without blocking the turn | `workerToolsEnabled()` | [gh-worker](./skills/gh-worker.md) |
 | gh-first-mate | Operator protocol for GitHub cloud agents | worker + `agentToolsEnabled()` | [gh-first-mate](./skills/gh-first-mate.md) |
 | gh-first-mate-scaffold | Seed a repo foundation through first-mate | worker + `agentToolsEnabled()` | [gh-first-mate-scaffold](./skills/gh-first-mate-scaffold.md) |
-| gh-artifact-review | Author + drive the HTML review panel | `AIORDIE_SESSION_ID` (write) vs full trio (runtime) | [gh-artifact-review](./skills/gh-artifact-review.md) |
+| gh-artifact-review | Author + drive the HTML review panel | `artifactToolsEnabled()` (ai-or-die env trio), same predicate for the write and the runtime tools | [gh-artifact-review](./skills/gh-artifact-review.md) |
 
 Description-line (routing) review in [`skills/README.md`](./skills/README.md).
 
@@ -87,7 +87,7 @@ Routing-line (delegation-trigger) review in [`subagents/README.md`](./subagents/
 | OPERATING_DEFAULTS_DIGEST / `buildOperatingDefaultsDirective` | digest: `--append-system-prompt` (leads); full directive: CLAUDE.md top | digest always; full directive names only emitted conditional natives | [operating-defaults-directive](./injected-prompt/operating-defaults-directive.md) |
 | Peer-awareness snippet | `--append-system-prompt` (after defaults) + CLAUDE.md bottom | codex-mcp block; contents per live catalog | [peer-awareness-snippet](./injected-prompt/peer-awareness-snippet.md) |
 | STYLE_DIRECTIVE | CLAUDE.md top | codex-mcp block | [style-directive](./injected-prompt/style-directive.md) |
-| ARTIFACT_PANEL_DIRECTIVE | CLAUDE.md top | `AIORDIE_SESSION_ID` set | [artifact-panel-directive](./injected-prompt/artifact-panel-directive.md) |
+| ARTIFACT_PANEL_DIRECTIVE | CLAUDE.md top | `artifactToolsEnabled()` (ai-or-die env trio) | [artifact-panel-directive](./injected-prompt/artifact-panel-directive.md) |
 | Toolbelt awareness line | CLAUDE.md bottom | `toolbeltEnabled()` + non-empty list | [toolbelt-awareness](./injected-prompt/toolbelt-awareness.md) |
 
 Assembly and order map in [`injected-prompt/README.md`](./injected-prompt/README.md).
@@ -130,7 +130,7 @@ What each launch flag / condition turns ON, so a reader can see exactly what a g
 | **`--fleet`** (`capability:"fleet"`) | fleet group (15 session-control tools). No awareness-snippet clause and no CLAUDE.md section today |
 | **`--agents`** (+ GitHub agent token) | first-mate group (10 mission/PR tools), operator guard #3, gh-first-mate + gh-first-mate-scaffold skills, operator banner/skill steering |
 | **`--codex-cli`** | codex_implementer (peers persona, stdio-routed via `codex-implementer` subagent) |
-| **ai-or-die tab** (`AIORDIE_SESSION_ID` / bind / trio) | artifact group (8 tools), ARTIFACT_PANEL_DIRECTIVE, gh-artifact-review skill, session-bind hook #4, plan-open hook #5 |
+| **ai-or-die tab** (`AIORDIE_SESSION_ID` / bind / trio) | artifact group (10 tools), ARTIFACT_PANEL_DIRECTIVE, gh-artifact-review skill, session-bind hook #4, plan-open hook #5 |
 
 ## 3. Cross-surface systemic findings
 
@@ -138,7 +138,7 @@ The highest-severity issues that span more than one surface, ranked by severity,
 
 ### Critical / conditional
 
-- **The `mcp__peers__` hardcode drifts under a `peers` config-key collision** — spans MCP (artifact_open), injected-prompt (ARTIFACT_PANEL_DIRECTIVE), and hooks (plan-open #5). `ARTIFACT_PANEL_DIRECTIVE` (`src/lib/claude-md-injection.ts:48-53`) bakes in `mcp__peers__artifact_*`, but `resolveGroupKeysFromMirror` renames the router's `peers` server to `gh-router-peers` when a user already owns `mcpServers.peers`. On that path the directive routes the model to a server it does not own and the panel never opens. Every other surface threads the resolved key; this one static block breaks the invariant the collision machinery exists to guarantee. Fix: thread `peersKey` into the directive. Detail: [FINDINGS S1/§2](./mcp/FINDINGS.md), [artifact-panel-directive Finding 3](./injected-prompt/README.md). Low-probability precondition, so a maintainer may reasonably schedule as high-Important.
+- ~~**The `mcp__peers__` hardcode drifts under a `peers` config-key collision**~~ — **RESOLVED.** `ARTIFACT_PANEL_DIRECTIVE` is now `ARTIFACT_PANEL_DIRECTIVE(peersKey = "peers")` (`src/lib/claude-md-injection.ts:70-71`), builds every tool path from the injected key, and `src/claude.ts:2042` passes the same `groupKeys.peers` used for the config entries and the peer-awareness snippet. Both the directive and the `gh-artifact-review` skill follow the collision fallback; `tests/isolated/claude-md-injection.test.ts` pins it. Detail: [artifact-panel-directive](./injected-prompt/artifact-panel-directive.md).
 
 ### Important — conditional-injection mismatches (the snippet advertises what the gate can drop)
 
@@ -152,7 +152,7 @@ These share one root class: a text surface (awareness snippet, root CLAUDE.md, o
 
 - **Stop-on-plan over-fire resolved; plan peer-review remains unwired** — spans hooks and subagents. Two halves of the same lifecycle:
   - **Resolved:** the `Stop` gate (#6) now short-circuits before typecheck/test/lint when the working tree has no tracked or untracked diff, so plan-only, Q&A, and read-only turns do not pay the suite cost. Untracked files correctly count as a diff and still enter the gate. Detail: [hooks README §synthesis 1 + cross-hook findings](./hooks/README.md).
-  - **Open:** NO cross-lab review fires before a plan finalizes (`ExitPlanMode`), the cheapest leverage point. The team's own comment (`codex-mcp-config.ts:193-194`) scoped a default-on `PreToolUse(ExitPlanMode)` peer-review hook as the fallback if coordinator proactive-delegation falls under 7/10; it was never wired. The `peer-review-coordinator` description promises "use proactively before non-trivial plans" that the harness delivers at ~60% soft-steer, and "after non-trivial commits" has no hook anchor at all. Detail: [subagents S2](./subagents/README.md), [hooks README](./hooks/README.md).
+  - **Resolved:** the `ExitPlanMode` plan-review gap is closed by the advisory plan-review hook (`src/claude.ts:2066-2078`, `src/lib/orchestration/plan-review-hook.ts`): a default-on, wall-clock-bounded, subagent-skipping, never-blocking cross-lab critic pass that writes material findings to the shared findings store. The team's comment (`codex-mcp-config.ts:423`) scoped exactly this fallback; it shipped in the same audit pass that corrected the MCP gates. The `peer-review-coordinator` description promises "use proactively before non-trivial plans" that the harness delivers at ~60% soft-steer, and "after non-trivial commits" has no hook anchor at all. Detail: [subagents S2](./subagents/README.md), [hooks README](./hooks/README.md).
 - **Operator guard (#3) likely blocks the `worker-*` path it recommends** — a #2/#3 hook interaction. In `--agents` mode #3 denies any `mcp__workers__*` by prefix without checking the caller, so it also denies the dispatcher subagent that #2 exists to allow, breaking the delegation the operator banner recommends. Fix: #3 must allow the dispatcher `agent_type`. Detail: [hooks cross-hook findings](./hooks/README.md).
 
 ### Important — over-firing tips / steers (the right amount)

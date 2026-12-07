@@ -60,14 +60,14 @@ The five peer-critic descriptions are ONE string serving TWO surfaces: the `mcp_
 
 This is not a defect if the intended entry point for critic fan-out is `peer-review-coordinator` (which DOES carry "use proactively") — the individual critics are leaves the coordinator selects, and the coordinator's own prompt routes by artifact type (`codex-mcp-config.ts:226-242`). Under that model the soft critic triggers are intentional. The risk is that a lead delegating DIRECTLY to a critic (bypassing the coordinator) gets a weaker routing signal. Recommendation: leave the shared strings as-is (they must stay good tool descriptions), and treat the coordinator as the documented critic entry point. If direct-to-critic delegation is desired, the descriptions would need a subagent-specific trigger clause, which conflicts with the tool register — a genuine tension, best resolved by routing through the coordinator.
 
-### S2 — Coordinator "use proactively" is unbacked (~60% soft-steer, fallback never wired)
+### S2 — Coordinator "use proactively" is unbacked (~60% soft-steer); deterministic fallback NOW WIRED
 
 The coordinator description promises "Use proactively before non-trivial plans and after non-trivial commits." The code comment (`codex-mcp-config.ts:189-194`) estimates ~60% reliability for the "use proactively" polling loop and describes a deterministic fallback: flip an ExitPlanMode PreToolUse hook to default-on if an acceptance test shows <7/10 sessions delegate. **That fallback is NOT wired.** The only ExitPlanMode hook in `src/claude.ts` (`:817-823`) is the artifact-auto-open hook — it opens the finalized plan in the ai-or-die human review panel, gated on `AIORDIE_SESSION_ID`; it does NOT invoke the coordinator. A repo-wide search for a coordinator-invoking hook finds none. So:
 
 - "before non-trivial plans" delegates ~6/10 by the code's own estimate (soft steer only).
 - "after non-trivial commits" has no hook anchor at all (no commit hook exists) — soft-steer-only by construction.
 
-The description over-promises against what the harness reliably delivers. Recommendation: either wire the deterministic ExitPlanMode PreToolUse hook the comment specifies (env-disable-able), or soften the description to stop promising proactive review the harness does not deliver. Detail in [peer-review-coordinator.md](peer-review-coordinator.md) §5.
+The description over-promised against what the harness delivered. Since the artifact-panel hardening pass the deterministic fallback exists: a bounded, advisory `PostToolUse(ExitPlanMode)` plan review (`src/claude.ts:2066-2078`) fires on every finalized plan regardless of whether the model invokes the coordinator. The "after non-trivial commits" half of the promise is still soft-steer-only, so the description still overstates that part. Detail in [peer-review-coordinator.md](peer-review-coordinator.md) §5.
 
 ### S3 — Foreground implementation-surface overlap (routing clarity)
 
@@ -97,7 +97,7 @@ The framing split is by design and documented: `buildPeerAwarenessSnippet` (`pee
 
 ## Method note
 
-Every claim here is verified against the code cited. The A3 browse mismatch, the coordinator's unwired ExitPlanMode fallback, and the opus 4.6/4.7 label drift were each confirmed by reading the source (not inferred): `peer-mcp-personas.ts:1920-1948` (browse schema requires `task`), `src/claude.ts:817-823` (ExitPlanMode hook is artifact-open only), and `peer-mcp-personas.ts:322,401,585` (opus version labels). Model defaults for the workers are from the repo root `CLAUDE.md` "worker tools" section; the subagents' OWN models are from the emitted frontmatter (per `codex-mcp-config.ts:314` and the model-frontmatter assertions in `tests/isolated/codex-mcp-config.test.ts`). The `reviewer-fast` row added above is verified only against `CLAUDE.md`'s own documented resolver behavior, not against a fresh read of its `.md` routing line — it has no per-agent audit page yet (unlike every other native).
+Every claim here is verified against the code cited. The A3 browse mismatch, the coordinator's ExitPlanMode fallback (now wired as the advisory plan-review hook), and the opus 4.6/4.7 label drift were each confirmed by reading the source (not inferred): `peer-mcp-personas.ts:1920-1948` (browse schema requires `task`), `src/claude.ts:817-823` (ExitPlanMode hook is artifact-open only), and `peer-mcp-personas.ts:322,401,585` (opus version labels). Model defaults for the workers are from the repo root `CLAUDE.md` "worker tools" section; the subagents' OWN models are from the emitted frontmatter (per `codex-mcp-config.ts:314` and the model-frontmatter assertions in `tests/isolated/codex-mcp-config.test.ts`). The `reviewer-fast` row added above is verified only against `CLAUDE.md`'s own documented resolver behavior, not against a fresh read of its `.md` routing line — it has no per-agent audit page yet (unlike every other native).
 
 The retired fast-only `critic` native role remains documented in [critic.md](critic.md) as migration history; it is no longer emitted or accepted by the Fast ACL.
 

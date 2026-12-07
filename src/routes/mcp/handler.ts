@@ -1526,6 +1526,11 @@ function toolAcceptsWorkspace(tool: NonPersonaMcpTool): boolean {
   return tool.capability === "worker"
     || tool.toolNameHttp === "code"
     || tool.toolNameHttp === "run_workflow"
+    // The artifact tools resolve a caller-supplied relative path against THIS,
+    // and `artifact_create` needs it as the fallback write location on an
+    // ai-or-die that predates POST /create. Accept it for the whole group rather
+    // than per tool: the two that use it (open/create/browse) share the schema.
+    || tool.capability === "artifact"
     // The Pi extension sends the session workspace header on the `search`
     // group, and `prompt_brief` must accept it: the extension has no other way
     // to name the tree it is briefing against, and an empty workspace would

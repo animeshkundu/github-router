@@ -1577,7 +1577,7 @@ export interface NonPersonaMcpTool {
    * - `"agents"` (first-mate cloud-agent controller tools) requires
    *   `agentToolsEnabled()` — the operator opted in via `--agents` or
    *   `GH_ROUTER_ENABLE_AGENTS=1` AND a GitHub agent token is present.
-   * - "artifact" (artifact_open / artifact_poll / artifact_reply) requires
+   * - "artifact" (the artifact_* review tools, e.g. open / await / update / reply) requires
    *   the ai-or-die tab-scoped env trio (`AIORDIE_BASE_URL`,
    *   `AIORDIE_TOKEN`, `AIORDIE_SESSION_ID`; see `artifactToolsEnabled()`
    *   in `lib/mcp-capabilities.ts`).

@@ -283,6 +283,8 @@ describe("ARTIFACT_REVIEW_SKILL (tab-gated, not in INJECTED_SKILLS)", () => {
     for (const t of tokens) {
       expect([
         "mcp__peers__artifact_open",
+        "mcp__peers__artifact_create",
+        "mcp__peers__artifact_browse",
         "mcp__peers__artifact_update",
         "mcp__peers__artifact_refresh",
         "mcp__peers__artifact_await",

@@ -7,8 +7,8 @@
 | Event | `PostToolUse` |
 | Matcher | `ExitPlanMode` |
 | Executable | `github-router internal-artifact-open` (`src/internal-artifact-open.ts`; command built by `buildArtifactOpenHookCommand`, `src/lib/orchestration/stop-gate-hook.ts:642-646`) |
-| Gate | `AIORDIE_SESSION_ID` env set and non-empty (`src/claude.ts:807`) |
-| Registration | `src/claude.ts:823` |
+| Gate | `artifactToolsEnabled()` — `AIORDIE_BASE_URL` + `AIORDIE_TOKEN` + `AIORDIE_SESSION_ID` (`src/claude.ts:2043`, `:2056`) |
+| Registration | `src/claude.ts:2056-2063` |
 | Blocks the turn? | No, side-effect only, never writes stdout, always exit 0 |
 | Model-facing text | None |
 
@@ -51,7 +51,7 @@ This is the same monotone, advisory-only shape hook #7 uses at the Stop end, mov
 
 ## 7. Findings
 
-- **[Important] No cross-lab review fires before a plan finalizes.** `src/claude.ts:819-826` wires only a display action (`internal-artifact-open`) to `ExitPlanMode`. The planned advisory review hook (`src/lib/codex-mcp-config.ts:193-194`) was never shipped, so plan review depends on the model voluntarily calling `peer-review-coordinator` (~60% reliable). Fix: add a bounded, advisory, fail-open cross-lab critic pass at `ExitPlanMode` (the design the team already named), surfacing concerns non-authoritatively the way hook #7 does. This is the highest-leverage floor raise in the hook suite.
-- **[Suggestion] The auto-open is ai-or-die-tab-only; non-tab sessions get no plan surfacing.** `src/claude.ts:807` gates on `AIORDIE_SESSION_ID`. Intended (the panel only exists in a tab), but worth noting that in a plain terminal session the finalized plan is neither auto-shown nor auto-reviewed: the review gap above is total there.
+- **[Important, RESOLVED] No cross-lab review fires before a plan finalizes.** `src/claude.ts:2056-2063` wires only a display action (`internal-artifact-open`) to `ExitPlanMode`. The advisory review the design called for (`src/lib/codex-mcp-config.ts:423` — "if <7/10 we flip the optional PreToolUse hook on") was unshipped at the time of this audit. It now ships as a SECOND `PostToolUse(ExitPlanMode)` hook (`src/claude.ts:2066-2078`, `buildPlanReviewHookCommand` in `src/lib/orchestration/plan-review-hook.ts`): default-on, gated on `hookMcpRuntimeFromEnv()` and `planReviewEnabled()`, wall-clock bounded at `PLAN_REVIEW_TIMEOUT_MS = 25_000`, skips subagent contexts, and never blocks `ExitPlanMode`. Plan debate no longer depends on the model voluntarily calling `peer-review-coordinator`. Fix: add a bounded, advisory, fail-open cross-lab critic pass at `ExitPlanMode` (the design the team already named), surfacing concerns non-authoritatively the way hook #7 does. This is the highest-leverage floor raise in the hook suite.
+- **[Suggestion] The auto-open is ai-or-die-tab-only; non-tab sessions get no plan surfacing.** `src/claude.ts:2043` gates on `artifactToolsEnabled()`. Intended (the panel only exists in a tab), but worth noting that in a plain terminal session the finalized plan is neither auto-shown nor auto-reviewed: the review gap above is total there.
 
-**Verdict:** The auto-open action is correct and clean, but the plan lifecycle under-fires: `ExitPlanMode` is the best place in the turn to catch a wrong plan cheaply, and no review fires there. Ship the scoped advisory `ExitPlanMode` review.
+**Verdict:** The auto-open action is correct and clean. The lifecycle gap it exposed is now closed by the sibling advisory `ExitPlanMode` review hook (`src/claude.ts:2066-2078`), so both the deterministic display and the bounded advisory pass fire at the one moment a wrong plan is cheapest to catch.

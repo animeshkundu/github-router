@@ -64,6 +64,7 @@ describe("ArtifactClient mapHttpError", () => {
     { status: 404, code: "NOT_FOUND", retryable: false, label: "404 → NOT_FOUND (not retryable)" },
     { status: 408, code: "TIMEOUT", retryable: true, label: "408 → TIMEOUT (retryable)" },
     { status: 504, code: "TIMEOUT", retryable: true, label: "504 → TIMEOUT (retryable)" },
+    { status: 413, code: "TOO_LARGE", retryable: false, label: "413 → TOO_LARGE (not retryable)" },
     { status: 429, code: "UPSTREAM_ERROR", retryable: true, label: "429 → UPSTREAM_ERROR (retryable)" },
     { status: 500, code: "UPSTREAM_ERROR", retryable: true, label: "500 → UPSTREAM_ERROR (retryable)" },
     { status: 503, code: "UPSTREAM_ERROR", retryable: true, label: "503 → UPSTREAM_ERROR (retryable)" },
