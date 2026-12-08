@@ -149,7 +149,7 @@ const PI_MIN_VERSION_NOTE = `Requires Pi >= ${PI_MIN_VERSION} and Node >= 22.19.
  * digest for keywords.
  */
 export const PI_TOOL_PREFERENCE_LINE =
-  "- Use the dedicated tools where they fit — read/write/edit for files and grep/find/ls for search — instead of shelling out to cat, sed, or python; but reach for rg, jq, ast-grep, git, and the build/test commands whenever those are the better tool for the job."
+  "- Use the dedicated tools where they fit — read/write/edit for files and grep/find/ls for search — instead of shelling out to cat, sed, or python; always use rg over grep, and reach for jq, ast-grep, git, and the build/test commands whenever those are the better tool for the job."
 
 /**
  * The search-order steer, emitted whenever the `code` tool is in the roster.
@@ -177,12 +177,12 @@ export const PI_TOOL_PREFERENCE_LINE =
  * `notice`.
  */
 export const PI_SEARCH_ORDER_LINE =
-  "- Search `code` first, before reading broadly: load it with `tool_search`, then semantic mode for intent and `lexical`/`exact` for a symbol, file, error, route, flag, or config key. `source`/`notice` say which engine answered; `lexical-fallback` means semantic did not run, not that the symbol is absent. Take what ranking cannot answer to rg/grep: every occurrence, an exact token, a regex, a filename. Never shell out to `grep -r`: the `grep` tool already runs ripgrep, and `rg -uu` is the only search that needs bash."
+  "- Search `code` first, before reading broadly: load it with `tool_search`, then semantic mode for intent and `lexical`/`exact` for a symbol, file, error, route, flag, or config key. `source`/`notice` say which engine answered; `lexical-fallback` means semantic did not run, not that the symbol is absent. Take what ranking cannot answer to `rg`: every occurrence, an exact token, a regex, a filename. Always use `rg` over `grep`; never shell out to `grep -r`, and `rg -uu` is the only search that needs bash."
 
 /** The lexical-backend sibling of {@link PI_SEARCH_ORDER_LINE}, for a launch
  *  whose `code` tool answers without a semantic index. */
 export const PI_SEARCH_ORDER_LEXICAL_LINE =
-  "- Search `code` first, before reading broadly: load it with `tool_search`. Semantic is off on this launch (`--search` turns it on), so it answers lexically and a `lexical-fallback` source is the expected state, not a miss. Take what it cannot answer to rg/grep: every occurrence, an exact token, a regex, a filename. Never shell out to `grep -r`: the `grep` tool already runs ripgrep."
+  "- Search `code` first, before reading broadly: load it with `tool_search`. Semantic is off on this launch (`--search` turns it on), so it answers lexically and a `lexical-fallback` source is the expected state, not a miss. Take what it cannot answer to `rg`: every occurrence, an exact token, a regex, a filename. Always use `rg` over `grep`; never shell out to `grep -r`."
 
 /**
  * The batching steer. Pi runs every tool call from one assistant message
@@ -1787,8 +1787,7 @@ export function buildPiAgentFiles(
     // grant, so a `timeout` instruction would be a dead pointer.
     const gatherSteer = gatheringSteer
       ? [
-          "`grep` runs ripgrep and `find` walks the tree: narrow the `path` or `glob` before you",
-          "read, and never shell out to `grep -r`.",
+          "`grep` runs ripgrep and `find` walks the tree; always use `rg` over `grep`. Narrow `path`/`glob` before you read, and never shell out to `grep -r`.",
         ]
       : []
     const batchSteer = gatheringSteer

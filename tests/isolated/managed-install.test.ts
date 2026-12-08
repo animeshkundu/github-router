@@ -24,6 +24,7 @@ import path from "node:path"
 import {
   ensureManagedInstall,
   gcManaged,
+  isOlderVersion,
   managedEntryPath,
 } from "~/lib/managed-install/install"
 import {
@@ -199,6 +200,15 @@ describe("ensureManagedInstall: refusals", () => {
   })
 })
 
+describe("isOlderVersion", () => {
+  test("compares the numeric semver prefix, so a stale latest cannot downgrade", () => {
+    expect(isOlderVersion("0.3.384", "0.3.386")).toBe(true)
+    expect(isOlderVersion("0.3.386", "0.3.384")).toBe(false)
+    expect(isOlderVersion("0.3.386", "0.3.386")).toBe(false)
+    expect(isOlderVersion("0.3.385", "0.3.386-beta.1")).toBe(true)
+  })
+})
+
 describe("ensureManagedInstall: adopt-before-install", () => {
   test("a complete existing version is adopted without running npm", async () => {
     await freshApp("adopt")
@@ -221,6 +231,31 @@ describe("ensureManagedInstall: adopt-before-install", () => {
     // means is "exactly these entries", so that is what it must say.
     const entries = await fs.readdir(versionDir("self", version))
     expect(entries.toSorted()).toEqual([".installed.json", "node_modules"])
+  })
+
+  test("a minimum version refuses to move the live pointer backwards", async () => {
+    await freshApp("no-downgrade")
+    const live = "4.0.0"
+    const entry = path.join(versionDir("self", live), "node_modules/github-router/dist/main.js")
+    await fs.mkdir(path.dirname(entry), { recursive: true })
+    await fs.writeFile(entry, "// payload\n")
+    await writeInstalledMarker("self", { version: live, packages: {} })
+    await writePointer({ kind: "self", version: live })
+
+    const older = "3.0.0"
+    const oldEntry = path.join(versionDir("self", older), "node_modules/github-router/dist/main.js")
+    await fs.mkdir(path.dirname(oldEntry), { recursive: true })
+    await fs.writeFile(oldEntry, "// old payload\n")
+    await writeInstalledMarker("self", { version: older, packages: {} })
+
+    const outcome = await ensureManagedInstall({
+      kind: "self",
+      version: older,
+      minimumVersion: live,
+    })
+    expect(outcome.kind).toBe("failed")
+    expect(outcome.detail).toContain("refusing to install")
+    expect((await readPointer("self"))?.version).toBe(live)
   })
 
   test("a version dir with an entry but no marker is NOT adopted", async () => {

@@ -101,6 +101,34 @@ export interface EnsureInstallOpts {
    */
   registry?: string
   signal?: AbortSignal
+  /**
+   * Refuse to activate any version older than this one.
+   *
+   * Passed by implicit updates, whose registry answer can lag behind the CLI
+   * that is already running (a mirror's `latest`, or a stale npm cache). An
+   * explicit `update --version` deliberately omits it: that is the rollback
+   * escape hatch. Checked again INSIDE the install lock, because a concurrent
+   * update can advance the pointer between the caller's check and activation.
+   */
+  minimumVersion?: string
+}
+
+/**
+ * Compare two semver-shaped strings on the leading `X.Y.Z`.
+ *
+ * Kept here rather than imported from `update.ts`: that module imports `consola`
+ * and this one is reachable from the bootstrap's background path.
+ */
+export function isOlderVersion(candidate: string, floor: string): boolean {
+  const a = candidate.split(/[.+-]/).map((n) => Number.parseInt(n, 10))
+  const b = floor.split(/[.+-]/).map((n) => Number.parseInt(n, 10))
+  for (let i = 0; i < 3; i++) {
+    const av = Number.isNaN(a[i]) ? 0 : (a[i] ?? 0)
+    const bv = Number.isNaN(b[i]) ? 0 : (b[i] ?? 0)
+    if (av < bv) return true
+    if (av > bv) return false
+  }
+  return false
 }
 
 /**
@@ -152,7 +180,17 @@ export async function ensureManagedInstall(opts: EnsureInstallOpts): Promise<Ins
   })
 
   const lock = await withInstallLockResult(`managed-${kind}.lock`, async () => {
-    // Re-check inside the lock: the winner may have just published it.
+    // Re-check inside the lock: the winner may have just published it, and a
+    // second updater may have advanced the live pointer since our caller read
+    // it. An implicit update must never move an install backwards.
+    if (opts.minimumVersion) {
+      const live = await readPointer(kind, { verifyEntry: false })
+      if (live && isOlderVersion(version, live.version)) {
+        throw new Error(
+          `refusing to install ${version}: managed ${kind} is already at ${live.version}; pass --version ${version} to roll back`,
+        )
+      }
+    }
     const existing = await probeVersion(kind, version)
     if (existing) {
       await activate(kind, version, opts.activate !== false)

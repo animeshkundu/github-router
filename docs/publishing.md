@@ -97,6 +97,13 @@ it — the rollback path as well: pass an older version and the next launch runs
 the live version plus the two newest and never removes anything younger than 7 days, so a
 rollback target survives. `update --check` reports what would change without installing.
 
+An implicit update (no `--version`) never moves backwards: a resolved `latest` older than
+the running build is refused rather than installed, and the same floor is re-checked under
+the install lock against the live pointer so a concurrent process cannot downgrade it
+either. That refusal is what makes a stale registry, a lagging mirror, or a re-pointed
+`latest` tag a visible error on the command that asked — not a silent downgrade discovered
+at the next launch. Roll back on purpose with `--version`, which bypasses the floor.
+
 ### Env vars
 
 | Variable | Effect |

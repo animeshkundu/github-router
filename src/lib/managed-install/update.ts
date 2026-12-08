@@ -29,7 +29,12 @@ import consola from "consola"
 import { spawn } from "node:child_process"
 
 import { resolveExecutable, runCommandCapture } from "../exec"
-import { type InstallOutcome, ensureManagedInstall, gcManaged } from "./install"
+import {
+  type InstallOutcome,
+  ensureManagedInstall,
+  gcManaged,
+  isOlderVersion,
+} from "./install"
 import { describeOrigin, classifyOrigin } from "./origin"
 import { type ManagedKind, launcherPath, npmPackageFor } from "./paths"
 import { managedInstallDisabled } from "./npm-env"
@@ -143,6 +148,12 @@ export interface UpdateOptions {
   kind: ManagedKind
   /** Exact version to install. Defaults to npm's `latest`. */
   version?: string
+  /**
+   * Floor for an implicit update, normally the version of the CLI doing the
+   * update. A stale `latest` answer must not replace a newer running build with
+   * an older one. Ignored when `version` is explicit (that is a rollback).
+   */
+  currentVersion?: string
   /** Ignore the backoff window and reinstall even if the version matches. */
   force?: boolean
   /** Report only; never install, never write. */
@@ -192,12 +203,30 @@ export async function runManagedUpdate(opts: UpdateOptions): Promise<UpdateRepor
     }
   }
 
+  // A resolved `latest` can be OLDER than the build that is running: a corporate
+  // mirror can lag, npm's cache can be stale, and a publisher can re-point the
+  // tag. An explicit --version is the opt-out (and the rollback path).
+  if (opts.version === undefined && opts.currentVersion && isOlderVersion(target, opts.currentVersion)) {
+    return {
+      check,
+      outcome: {
+        kind: "failed",
+        version: null,
+        detail:
+          `refusing to update to ${target}: it is older than the running github-router ${opts.currentVersion}. The configured registry returned a stale version; pass --version ${target} to roll back explicitly.`,
+      },
+    }
+  }
+
   const outcome = await ensureManagedInstall({
     kind: opts.kind,
     version: target,
     force: opts.force,
     registry: registry ?? undefined,
     signal: opts.signal,
+    ...(opts.version === undefined && opts.currentVersion
+      ? { minimumVersion: opts.currentVersion }
+      : {}),
   })
 
   // GC runs on FAILURE TOO, not just after a successful install. A failed

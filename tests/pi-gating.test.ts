@@ -518,6 +518,7 @@ describe("pi digest: native tools first, shell when it is the better tool", () =
     // cannot express. Dropping either half makes the agent worse, so pin both.
     expect(PI_TOOL_PREFERENCE_LINE).toContain("read/write/edit")
     expect(PI_TOOL_PREFERENCE_LINE).toContain("grep/find/ls")
+    expect(PI_TOOL_PREFERENCE_LINE).toContain("always use rg over grep")
     for (const tool of ["rg", "jq", "ast-grep", "git"]) {
       expect(PI_TOOL_PREFERENCE_LINE).toContain(tool)
     }
@@ -607,12 +608,12 @@ describe("pi digest: search order follows the code tool, not --search", () => {
       expect(line).toContain("source")
       expect(line).toContain("rg")
       expect(line).toContain("grep -r")
-      expect(line).toContain("ripgrep")
+      expect(line).toContain("Always use `rg` over `grep`")
       for (const job of ["every occurrence", "exact token", "regex", "filename"]) {
         expect(line).toContain(job)
       }
       // The ordering itself: the tool leads, the shell answers.
-      expect(line.indexOf("`code`")).toBeLessThan(line.indexOf("rg/grep"))
+      expect(line.indexOf("`code`")).toBeLessThan(line.indexOf("`rg`"))
     }
   })
 

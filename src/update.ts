@@ -35,6 +35,7 @@ import {
   type UpdateReport,
 } from "./lib/managed-install/update"
 import type { ManagedKind } from "./lib/managed-install/paths"
+import { getPackageVersion } from "./lib/version"
 
 export interface RunUpdateOptions {
   self: boolean
@@ -194,6 +195,7 @@ export async function runUpdate(opts: RunUpdateOptions): Promise<number> {
       version: opts.version,
       force: opts.force,
       check: false,
+      currentVersion: kind === "self" ? getPackageVersion() : undefined,
     })
     if (!opts.quiet) printOutcome(kind, report)
     if (report.outcome?.kind === "failed") failures += 1

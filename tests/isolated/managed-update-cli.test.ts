@@ -18,7 +18,13 @@ import type { UpdateReport } from "~/lib/managed-install/update"
 /** Outcomes each `runManagedUpdate` call returns, in order. */
 const outcomes: Array<InstallOutcome> = []
 /** Calls recorded, so the tests can assert WHICH kinds were touched. */
-const calls: Array<{ kind: string; version?: string; force?: boolean }> = []
+const calls: Array<{
+  kind: string
+  version?: string
+  force?: boolean
+  currentVersion?: string
+  minimumVersion?: string
+}> = []
 /** Optional-payload calls. */
 const optionalCalls: Array<{ pkg: string; force?: boolean }> = []
 /** Target version returned by the mocked `checkForUpdate` (null = npm view failed). */
@@ -29,8 +35,20 @@ const realOptional = await import("../../src/lib/managed-install/optional")
 
 mock.module("~/lib/managed-install/update", () => ({
   ...realUpdate,
-  runManagedUpdate: async (opts: { kind: ManagedKind; version?: string; force?: boolean }) => {
-    calls.push({ kind: opts.kind, ...(opts.version ? { version: opts.version } : {}), force: opts.force })
+  runManagedUpdate: async (opts: {
+    kind: ManagedKind
+    version?: string
+    force?: boolean
+    currentVersion?: string
+    minimumVersion?: string
+  }) => {
+    calls.push({
+      kind: opts.kind,
+      ...(opts.version ? { version: opts.version } : {}),
+      force: opts.force,
+      ...(opts.currentVersion ? { currentVersion: opts.currentVersion } : {}),
+      ...(opts.minimumVersion ? { minimumVersion: opts.minimumVersion } : {}),
+    })
     const outcome = outcomes.shift() ?? { kind: "adopted", version: "1.0.0" }
     return {
       check: {
@@ -252,6 +270,22 @@ describe("runUpdate", () => {
       force: true,
       quiet: true,
     })
-    expect(calls).toEqual([{ kind: "self", version: "9.9.9", force: true }])
+    expect(calls).toEqual([
+      { kind: "self", version: "9.9.9", force: true, currentVersion: expect.any(String) },
+    ])
+    // An explicit --version must NOT carry the floor: that is the rollback path.
+    expect(calls[0]?.minimumVersion).toBeUndefined()
+  })
+
+  test("an implicit self update carries the running version as its floor", async () => {
+    outcomes.push({ kind: "installed", version: "1.0.0" })
+    await runUpdate({ self: true, pi: false, check: false, force: false, quiet: true })
+    expect(calls).toEqual([
+      {
+        kind: "self",
+        force: false,
+        currentVersion: expect.any(String),
+      },
+    ])
   })
 })
