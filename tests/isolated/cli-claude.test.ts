@@ -368,6 +368,11 @@ mock.module("~/lib/claude-md-injection", () => ({
   // no-op (it bails before any real write), matching the no-op awareness helpers.
   isUnderClaudeConfigMirrorRealpath: mock(async () => false),
   renameWithRetry: mock(async () => true),
+  // The MCP handler is reached from claude.ts (claude.ts -> codex-mcp-config ->
+  // peer-mcp-personas -> routes/mcp/handler) and appends this contract to the
+  // consult tool descriptions. Any named export requested through this mock has
+  // to exist or bun refuses the whole module, so it is stubbed like the rest.
+  FRESH_CONSULT_CONTRACT: "Consult the peers (test contract).",
 }))
 
 // launch.ts also exports buildLaunchCommand etc. — re-export the real
