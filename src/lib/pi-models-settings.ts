@@ -1517,8 +1517,10 @@ function agentFileName(name: string): string {
 
 /**
  * Deep-merge the `subagents` settings key across the snapshot/user and
- * built layer. Only `agentOverrides` merges (per-agent, user wins);
- * every other `subagents` sub-key follows the standard rule (built wins
+ * built layer. `agentOverrides` merges per-agent and the user wins, EXCEPT
+ * that a `disabled: true` this launcher emits survives an entry that does not
+ * mention `disabled` at all.
+ * Every other `subagents` sub-key follows the standard rule (built wins
  * when present, else user survives). Non-object inputs are ignored so a
  * corrupt user file degrades to built-only instead of crashing launch.
  */
@@ -1539,13 +1541,53 @@ export function mergeSubagentsSettings(
   const builtOverrides = built?.["agentOverrides"] as Record<string, unknown> | undefined
   const mergedOverrides =
     userOverrides || builtOverrides
-      ? { ...builtOverrides, ...userOverrides }
+      ? mergeAgentOverrides(builtOverrides, userOverrides)
       : undefined
   return {
     ...user,
     ...built,
     ...(mergedOverrides ? { agentOverrides: mergedOverrides } : {}),
   }
+}
+
+/**
+ * Per-agent override merge: the user's entry wins wholesale, except that a
+ * `disabled: true` this launcher emits is carried into an entry that is silent
+ * about `disabled`.
+ *
+ * The carrier is not a style choice. A shallow per-agent spread replaces our
+ * `{disabled: true}` with the user's `{thinking: "high"}` — the shape the
+ * `pi-subagents` admin UI writes when someone tunes a role — and the builtin
+ * `oracle` comes back as a tool-bearing, `defaultContext: fork` agent whose
+ * `aliases` include `advisor`, resurrecting both consult surfaces this launch
+ * deliberately replaced with MCP tools. A user who never mentioned `disabled`
+ * did not ask for that. An explicit `disabled: false` still wins: turning a
+ * disable off is a real decision, and silently overriding it would be the same
+ * bug in the other direction.
+ */
+function mergeAgentOverrides(
+  builtOverrides: Record<string, unknown> | undefined,
+  userOverrides: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...builtOverrides, ...userOverrides }
+  for (const [name, builtEntry] of Object.entries(builtOverrides ?? {})) {
+    if (!isDisabledOverride(builtEntry)) continue
+    const userEntry = userOverrides?.[name]
+    if (!userEntry || typeof userEntry !== "object" || Array.isArray(userEntry)) continue
+    const fields = userEntry as Record<string, unknown>
+    if ("disabled" in fields) continue
+    merged[name] = { ...fields, disabled: true }
+  }
+  return merged
+}
+
+function isDisabledOverride(entry: unknown): boolean {
+  return Boolean(
+    entry
+    && typeof entry === "object"
+    && !Array.isArray(entry)
+    && (entry as Record<string, unknown>)["disabled"] === true,
+  )
 }
 
 function roleDescription(

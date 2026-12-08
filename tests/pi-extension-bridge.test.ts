@@ -429,6 +429,34 @@ describe("pi settings builtin disables", () => {
       mergeSubagentsSettings("nope", { agentOverrides: { scout: { disabled: true } } }),
     ).toEqual({ agentOverrides: { scout: { disabled: true } } })
   })
+
+  test("a user entry that never mentions disabled keeps our disable", () => {
+    // The shape the `pi-subagents` admin UI writes when someone tunes a role.
+    // A shallow per-agent spread would replace `{disabled: true}` outright and
+    // bring the bundled tool-bearing, forked `oracle` back — along with the
+    // `advisor` alias it carries.
+    expect(
+      mergeSubagentsSettings(
+        { agentOverrides: { oracle: { thinking: "high" } } },
+        { agentOverrides: { oracle: { disabled: true } } },
+      ),
+    ).toEqual({ agentOverrides: { oracle: { thinking: "high", disabled: true } } })
+    // An explicit decision either way is preserved: turning a disable off is a
+    // real choice, and the calibration is not ours to overwrite.
+    expect(
+      mergeSubagentsSettings(
+        { agentOverrides: { oracle: { disabled: false } } },
+        { agentOverrides: { oracle: { disabled: true } } },
+      ),
+    ).toEqual({ agentOverrides: { oracle: { disabled: false } } })
+    // A user override of an agent we do NOT disable is untouched.
+    expect(
+      mergeSubagentsSettings(
+        { agentOverrides: { reviewer: { thinking: "low" } } },
+        { agentOverrides: { oracle: { disabled: true } } },
+      ),
+    ).toEqual({ agentOverrides: { reviewer: { thinking: "low" }, oracle: { disabled: true } } })
+  })
 })
 
 describe("pi/claude isolation", () => {
