@@ -192,7 +192,9 @@ the `gh-router-pi` extension — no third-party package; opt out with
 `GH_ROUTER_DISABLE_AIC_STATUSLINE=1`), plan mode (built into the same
 extension — see [Plan mode](#plan-mode); no flag, no package),
 `/add-dir` (built into the same extension — see [Additional directories](#additional-directories-add-dir);
-no flag, no package), toolbelt PATH
+no flag, no package), flat paste (built into the same extension — see
+[Pasted blocks land flat](#pasted-blocks-land-flat); no flag, no setting),
+toolbelt PATH
 (opt out with `GH_ROUTER_DISABLE_TOOLBELT=1`), launch binding. The user's own
 `~/.pi/agent` snapshot is their Pi default, never gated.
 
@@ -857,6 +859,46 @@ once rather than on every later resume. `/add-dir` **never touches the tool
 roster**: no `getActiveTools`, no `setActiveTools`, no timers and no watchers.
 Every host API touch is feature-probed; a Pi build without one degrades to
 "the command does nothing" rather than a broken session.
+
+## Pasted blocks land flat
+
+A pasted block lands on the **current line as one line**, and a paste never
+submits the prompt. The second half is not a fix but a fact worth writing down:
+Pi 1.8.0 enables bracketed paste (`\x1b[?2004h`) on every interactive launch,
+its stdin buffer accumulates the block and emits one `paste` event, and the
+editor intercepts the `\x1b[200~…\x1b[201~` markers before any keybinding
+match. `handlePaste` only inserts. Submit is reachable through `tui.input.submit`
+(a bare Enter) or `\`-Enter, and through nothing a paste can produce.
+
+What a paste *did* do badly is the insert: interior newlines arrived verbatim,
+and a block over 10 lines or 1000 characters collapsed into an atomic
+`[paste #1 +123 lines]` marker that hid the text. The generated extension
+rewrites the chunk in one `onTerminalInput` handler, before the editor sees it:
+
+1. **Inside the markers** — every newline and the whitespace hugging it collapse
+   to a single space, then the block is re-wrapped in its markers. This is the
+   primary path: the flattening happens so downstream nothing can read the block
+   as Enter, and the large-paste marker can never trigger.
+2. **Outside the markers** — for terminals and wrappers that strip them, a chunk
+   whose newline has content after it cannot be a human Enter (Enter submits
+   immediately, so nothing can follow it in one write), so its interior newlines
+   flatten too. A chunk of newlines alone is Enter keystrokes and passes through
+   untouched, and a chunk starting with ESC is a keybinding — `\x1b\r` is
+   alt+Enter, which inserts a newline — so it is never rewritten.
+
+Two gaps are accepted instead of guessed at, because a guess would eat real
+Enters, which is the worse failure: Pi's stdin buffer splits unmarked input into
+single characters, so a paste that lost its markers usually arrives as a
+keystroke stream and its first interior newline submits line by line (that is
+indistinguishable from a human pressing Enter); and a one-line paste ending in a
+newline, with markers stripped, is byte-identical to pressing Enter.
+
+There is no flag and no setting, because Pi ships none: nothing in
+`docs/settings.md`, `schemas/settings.schema.json` or `core/settings-schema.js`
+matches `paste`, `newline` or `submit`, and rebinding `tui.input.newLine` would
+flatten nothing. The handler touches no roster, no settings and no timer, and
+every host API touch is feature-probed: a Pi build without `onTerminalInput`
+degrades to "the feature does nothing".
 
 ## Claude and Copilot artifacts
 

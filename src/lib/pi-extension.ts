@@ -10,6 +10,7 @@ import {
   AIC_STATUSLINE_DISABLE_ENV,
 } from "./aic-statusline-settings"
 import { buildPiAddDirSection } from "./pi-add-dir"
+import { buildPiPasteSection } from "./pi-paste-flat"
 import { buildPiPlanModeSection } from "./pi-plan-mode"
 import { PI_REBRIEF_INPUT_REFUSAL } from "./hook-prompt-brief"
 import {
@@ -671,6 +672,9 @@ export function buildPiExtensionSource(opts: {
     // /add-dir: parity with Claude Code's in-scope directories; always on, and
     // independent of plan mode. It needs no tool change, only a prompt section.
     ...buildPiAddDirSection(),
+    // Flat paste: a pasted block lands on the current line as one line. Always
+    // on, no flag. It rewrites one terminal chunk and touches nothing else.
+    ...buildPiPasteSection(),
     `  // Route compaction summaries to the mode's cheap capable model;`,
     `  // ALWAYS fall back to Pi native (return undefined) on any failure.`,
     `  pi.on("session_before_compact", async (event) => {`,
