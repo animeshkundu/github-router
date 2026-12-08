@@ -194,9 +194,12 @@ describe("pi native agent files (pi-subagents contract)", () => {
   test("nesting grants back every allowedAgents edge", () => {
     const cheapest = buildPiAgentFiles("cheapest")
     const gp = cheapest["agents/general-purpose.md"]!
-    // General-Purpose delegates to reviewer + oracle: grant required.
+    // General-Purpose delegates to reviewer, and ONLY reviewer: the `oracle`
+    // entry it used to carry named the deprecated alias, which no longer
+    // exists, so the grant would advertise an agent the runtime rejects.
     expect(gp).toContain("allowNestedSubagents: true")
-    expect(gp).toContain("allowedAgents: reviewer, oracle")
+    expect(gp).toContain("allowedAgents: reviewer")
+    expect(gp).not.toContain("allowedAgents: reviewer, oracle")
     expect(gp).toContain("tools: read, grep, find, ls, bash, edit, write, subagent, contact_supervisor")
     expect(gp).toContain("acceptanceRole: writer")
     // Background by default: the inherited `asyncByDefault` (true) is what
@@ -208,26 +211,29 @@ describe("pi native agent files (pi-subagents contract)", () => {
     // The grant is inert without `subagent` in the same tools list.
     expect(balancedReviewer).toContain("watchdog_diff, subagent")
     expect(balancedReviewer).not.toContain("async:")
-    // The Advisor-bearing families mirror the Claude path's protege grant:
-    // the reviewer may consult the profile's own advisor.
-    expect(cheapest["agents/reviewer.md"]!).toContain("allowedAgents: advisor")
-    expect(cheapest["agents/reviewer.md"]!).toContain("allowNestedSubagents: true")
-    expect(cheapest["agents/reviewer.md"]!).toContain("watchdog_diff, subagent")
-    expect(cheapest["agents/reviewer.md"]!).toContain("at most 5 advisor calls")
-    // ...and the edge is conditional: `balanced` has no advisor file, so its
-    // reviewer's single edge is Explore and the body names no advisor.
-    expect(balancedReviewer).not.toContain("allowedAgents: advisor")
-    expect(balancedReviewer).not.toContain("5 advisor calls")
+    // The advisor-bearing families used to mirror the Claude path's protege
+    // grant so the reviewer could reach the `advisor` subagent. Consults are
+    // MCP tools now, so that grant has no roster target: the reviewer is a
+    // leaf, keeps no `subagent` tool, and still carries the advisory-call
+    // budget as a prompt-level contract.
+    const cheapestReviewer = cheapest["agents/reviewer.md"]!
+    expect(cheapestReviewer).not.toContain("allowedAgents")
+    expect(cheapestReviewer).not.toContain("allowNestedSubagents")
+    // No `subagent` TOOL, which is what a grant would require. The body may
+    // still mention subagents to say there is no advisor one — that sentence is
+    // the point of the change, so this asserts the tools line, not the word.
+    expect(cheapestReviewer).toContain("tools: read, grep, find, ls, watchdog_diff\n")
+    expect(cheapestReviewer).not.toContain("watchdog_diff, subagent")
+    expect(cheapestReviewer).toContain("at most 5 advisor calls")
     // Nothing else delegates.
     expect(cheapest["agents/explore.md"]!).not.toContain("allowedAgents")
-    expect(cheapest["agents/advisor.md"]!).not.toContain("allowedAgents")
     // The -2 aliases derive their graph from the same contract: balanced2
-    // keeps the reviewer→Explore edge on the 6.2 reviewer, cheapest2 keeps
-    // the advisor edge on the Luna reviewer.
+    // keeps the reviewer→Explore edge on the 6.2 reviewer, and cheapest2's
+    // reviewer is a leaf like cheapest's.
     const balanced2 = buildPiAgentFiles("balanced2")
     expect(balanced2["agents/reviewer.md"]!).toContain("allowedAgents: Explore")
     expect(balanced2["agents/reviewer.md"]!).toContain("model: gh-router/gpt-6.2-sol")
-    expect(buildPiAgentFiles("cheapest2")["agents/reviewer.md"]!).toContain("allowedAgents: advisor")
+    expect(buildPiAgentFiles("cheapest2")["agents/reviewer.md"]!).not.toContain("allowedAgents")
   })
 
   test("aliases/allowedAgents use bare comma form, never YAML flow lists", () => {
@@ -291,7 +297,10 @@ describe("pi native agent files (pi-subagents contract)", () => {
     expect(delegate.content).toContain("`Explore`")
     expect(delegate.content).toContain("`General-Purpose`")
     expect(delegate.content).toContain("`reviewer`")
-    expect(delegate.content).toContain("`oracle`/`advisor`")
+    // Neither consultant is a roster agent: both are MCP tools, so naming them
+    // here would describe a `subagent` launch the runtime rejects.
+    expect(delegate.content).not.toContain("`oracle`")
+    expect(delegate.content).not.toContain("advisor")
     expect(delegate.content).toContain("`subagent` tool")
     // Inline handoff (paste excerpts), not the reverted file chain.
     expect(delegate.content).toContain("paste the brief excerpts")
@@ -304,13 +313,17 @@ describe("pi native agent files (pi-subagents contract)", () => {
     expect(delegate.content).toContain("are disabled in this session")
   })
 
-  test("balanced delegate omits the nonexistent advisor", () => {
-    for (const profileId of ["balanced", "balanced2"] as const) {
+  test("no profile's delegate skill names a consultant at all", () => {
+    // The roster line names agents. Consults left it for the MCP tools, so
+    // every profile gets the same wording — including the advisor-free ones,
+    // which used to get a special case.
+    for (const profileId of ["cheapest", "cheapest2", "balanced", "balanced2", "local", "local2"] as const) {
       const delegate = buildPiSkills({ profileId, peers: true, swe: true }).find(
         (s) => s.dir === "gh-delegate",
       )!
-      expect(delegate.content).toContain("`oracle` for consults")
+      expect(delegate.content).not.toContain("oracle")
       expect(delegate.content).not.toContain("advisor")
+      expect(delegate.content).toContain("for verification.")
     }
   })
 
@@ -347,30 +360,41 @@ describe("pi settings builtin disables", () => {
       ]) {
         expect(overrides?.[name]).toEqual({ disabled: true })
       }
-      // delegate stays enabled (append-mode cheap path); reviewer/oracle
-      // need no entry (our same-named files shadow them).
+      // delegate stays enabled (append-mode cheap path); reviewer needs no
+      // entry (our same-named file shadows it).
       expect(overrides?.["delegate"]).toBeUndefined()
       expect(overrides?.["reviewer"]).toBeUndefined()
-      expect(overrides?.["oracle"]).toBeUndefined()
+      // `oracle` is now disabled on EVERY profile: no gh-router agent file
+      // shadows the bundled one any more, and that bundled agent carries
+      // `read, grep, find, ls, bash`, a forked context and its own
+      // `aliases: advisor`. Left enabled it would reclaim the exact slot this
+      // change made tool-less and MCP-only.
+      expect(overrides?.["oracle"]).toEqual({ disabled: true })
     }
   })
 
-  test("a profile with no oracle file disables the builtin that would fill the slot", () => {
-    // Our file is what shadows the builtin (and its `advisor` alias). Dropping
-    // the file without the override would resurrect a role with a model of its
-    // own choosing — on `local` that role could bill a Copilot model the
-    // profile forbids. Every profile we ship has an oracle file now, so this is
-    // asserted through the same predicate the builder uses rather than through
-    // a profile that no longer exists in that shape.
-    const local = buildPiSettingsJson({ profileId: "local", searchEnabled: false, browseEnabled: false })
-    expect(local.subagents?.agentOverrides?.["oracle"]).toBeUndefined()
-    // Everything else is the shared list, unchanged.
-    expect(local.subagents?.agentOverrides?.["scout"]).toEqual({ disabled: true })
-    expect(local.subagents?.agentOverrides?.["delegate"]).toBeUndefined()
-
-    // local2 keeps its own oracle file, so no override entry there either.
-    const local2 = buildPiSettingsJson({ profileId: "local2", searchEnabled: false, browseEnabled: false })
-    expect(local2.subagents?.agentOverrides?.["oracle"]).toBeUndefined()
+  test("the bundled oracle is disabled on every profile, peerless included", () => {
+    // The override is emitted unconditionally rather than behind a predicate:
+    // `piOracleEnabled` returns `true` everywhere, so the old conditional could
+    // never fire, and correctness here cannot depend on a per-profile guess.
+    for (const profileId of [
+      "cheapest",
+      "cheapest2",
+      "balanced",
+      "balanced2",
+      "local",
+      "local2",
+    ] as const) {
+      const settings = buildPiSettingsJson({
+        profileId,
+        searchEnabled: false,
+        browseEnabled: false,
+      })
+      expect(settings.subagents?.agentOverrides?.["oracle"]).toEqual({ disabled: true })
+      // The rest of the shared list is unchanged on every profile.
+      expect(settings.subagents?.agentOverrides?.["scout"]).toEqual({ disabled: true })
+      expect(settings.subagents?.agentOverrides?.["delegate"]).toBeUndefined()
+    }
   })
 
   test("peerless launches emit no subagents key", () => {

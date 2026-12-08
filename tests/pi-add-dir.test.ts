@@ -25,6 +25,9 @@ interface Harness {
   pi: Record<string, unknown>
   ui: Record<string, unknown>
   handlers: Map<string, Handler>
+  handlerLists: Map<string, Handler[]>
+  /** Every handler Pi would run for an event, in registration order. */
+  fire?: (event: string, event2: unknown, ctx: unknown) => Promise<void>
   commands: Map<string, RegisteredCommand>
   entries: Array<{ type: "custom"; customType: string; data: unknown }>
   notifications: string[]
@@ -54,6 +57,7 @@ function stubPi(opts: { select?: (...args: unknown[]) => unknown } = {}): Harnes
   const harness: Harness = {
     pi: {},
     handlers: new Map(),
+    handlerLists: new Map(),
     commands: new Map(),
     entries: [],
     notifications: [],
@@ -71,6 +75,14 @@ function stubPi(opts: { select?: (...args: unknown[]) => unknown } = {}): Harnes
       harness.commands.set(name, spec)
     },
     on: (event: string, handler: Handler) => {
+      // Pi runs EVERY registration for an event, so the harness keeps the list.
+      // `handlers` stays as the last-registered accessor the other assertions
+      // use; `fire` is what the multi-section events need, because the generated
+      // extension registers session_start for the plan, add-dir and paste
+      // sections too and a last-wins map would silently skip two of them.
+      const list = harness.handlerLists.get(event) ?? []
+      list.push(handler)
+      harness.handlerLists.set(event, list)
       harness.handlers.set(event, handler)
       return () => {}
     },
@@ -82,6 +94,11 @@ function stubPi(opts: { select?: (...args: unknown[]) => unknown } = {}): Harnes
       harness.setCalls++
       harness.activeTools = [...tools]
     },
+  }
+  // Assigned after the literal so the interface can require it without forcing
+  // every field of a partially-stubbed harness to declare it up front.
+  harness.fire = async (event, event2, ctx) => {
+    for (const handler of harness.handlerLists.get(event) ?? []) await handler(event2, ctx)
   }
   return harness
 }
@@ -335,7 +352,7 @@ describe("add-dir: generated module runs", () => {
     const h = await loadExtension("resume", stubPi())
     const missing = join(WORK, "gone")
     const seeded = [{ type: "custom" as const, customType: ADD_DIR_ENTRY, data: { dirs: [EXTRA, missing] } }]
-    await h.handlers.get("session_start")!({}, ctxFor(h, { sessionManager: { getEntries: () => seeded } }))
+    await h.fire!("session_start", {}, ctxFor(h, { sessionManager: { getEntries: () => seeded } }))
     expect(h.statuses.get(ADD_DIR_STATUS_KEY)).toBe("+1 dirs")
     expect(h.notifications.join("\n")).toContain(norm(missing))
     expect(h.notifications.filter((n) => n.includes("dropped"))).toHaveLength(1)
@@ -353,11 +370,11 @@ describe("add-dir: generated module runs", () => {
     // The harness already records `type: "custom"`, which is what Pi writes.
     const persisted = h.entries.map((entry) => ({ ...entry }))
     h.notifications.length = 0
-    await h.handlers.get("session_start")!({}, ctxFor(h, { sessionManager: { getEntries: () => persisted } }))
+    await h.fire!("session_start", {}, ctxFor(h, { sessionManager: { getEntries: () => persisted } }))
     expect(h.notifications.filter((n) => n.includes("dropped"))).toHaveLength(0)
     expect(h.statuses.get(ADD_DIR_STATUS_KEY)).toBe("+1 dirs")
 
-    await h.handlers.get("session_start")!({}, ctxFor(h, { sessionManager: { getEntries: () => [] } }))
+    await h.fire!("session_start", {}, ctxFor(h, { sessionManager: { getEntries: () => [] } }))
     expect(h.statuses.get(ADD_DIR_STATUS_KEY)).toBeUndefined()
     const empty: Record<string, string> = { [ADD_DIR_SECTION]: "stale" }
     await h.handlers.get("before_agent_start")!({ systemPromptOptions: { sections: empty } }, ctxFor(h))

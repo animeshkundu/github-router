@@ -1,11 +1,9 @@
 import type { PiProfileId } from "./pi-models-settings"
 import {
   PI_PROVIDER_NAME,
-  piAdvisorModel,
   piLeadModel,
   piLeadThinking,
   piOracleEnabled,
-  piOracleToolReachable,
 } from "./pi-models-settings"
 import { isBalancedFamily, isCheapestFamily } from "./profile-family"
 import {
@@ -814,32 +812,18 @@ export function buildPiSkills(opts: {
   const peers = opts.peers !== false
   const skills: Array<PiSkillDoc> = []
   if (peers && piOracleEnabled(opts.profileId)) {
-    // The oracle is reachable two ways, and the skill must name the one this
-    // profile actually has. Copilot profiles carry the stateless MCP persona
-    // (and the same-named subagent for follow-ups); a profile whose peer group
-    // filters the persona out carries only the subagent, so naming the MCP tool
-    // there would send the model after a tool that answers -32601. Every shipped
-    // profile reaches the persona today (including `local`, whose consult runs
-    // on the local tier); the subagent-only wording stays for a profile that
-    // ever narrows the allowlist back.
-    const oracleReachable = piOracleToolReachable(opts.profileId)
-    const oracleBody = oracleReachable
-      ? [
-          "Call `mcp__gh-router-peers__oracle` (load it with `tool_search` if it is",
-          "not in the tool list yet) with the decision, the options considered, and",
-          "the missing-context gaps. This is the canonical one-shot consult. The",
-          "oracle is cold-start: it sees only what you pass. Its verdict is advisory —",
-          "verify with tests and code, never substitute votes for verification. (The",
-          "`oracle` subagent is the same role for bounded interactive follow-ups — a",
-          "deprecated alias; prefer the tool for a single verdict.)",
-        ]
-      : [
-          "Delegate to the `oracle` subagent through the `subagent` tool with the",
-          "decision, the options considered, and the missing-context gaps. The",
-          "oracle is cold-start and tool-less: it sees only what you pass, and it",
-          "cannot read the repository on its own. Its verdict is advisory — verify",
-          "with tests and code, never substitute votes for verification.",
-        ]
+    // One wording: the MCP tool is the only consult surface. The subagent
+    // branch that used to live here existed for the deprecated `oracle` alias,
+    // which is gone — a branch naming a target the roster cannot launch would
+    // answer exactly as helpfully as a -32601.
+    const oracleBody = [
+      "Call `mcp__gh-router-peers__oracle` (load it with `tool_search` if it is",
+      "not in the tool list yet) with the decision, the options considered, and",
+      "the missing-context gaps. The oracle is cold-start and tool-less: it sees",
+      "only what you pass, and it cannot read the repository on its own. There is",
+      "no oracle subagent. Its verdict is advisory — verify with tests and code,",
+      "never substitute votes for verification.",
+    ]
     skills.push({
       dir: "gh-oracle",
       content: [
@@ -874,21 +858,11 @@ export function buildPiSkills(opts: {
     })
   }
   if (opts.swe === true && peers) {
-    // The roster line must not name a consultant this profile has neither a
-    // tool nor an agent file for: balanced and `local` are advisor-free, so
-    // they name the oracle alone. Composing the sentence per case keeps a `, .`
-    // (or a comma before nothing) out of the prose — which is also what a
-    // profile with neither consultant would get.
-    const advisor = piAdvisorModel(opts.profileId)
-    const oracle = piOracleEnabled(opts.profileId)
-    const consults = advisor
-      ? "`oracle`/`advisor` for consults"
-      : oracle
-        ? "`oracle` for consults"
-        : undefined
-    const rosterLine = consults
-      ? `for verification, ${consults} (builtin \`scout\` and`
-      : "for verification. (Builtin `scout` and"
+    // The roster line names agents, and neither consultant is one any more:
+    // both are MCP tools now, so the delegate skill points at the roster and
+    // the digest points at the tools. Naming `oracle`/`advisor` here would
+    // describe a `subagent` launch the runtime rejects.
+    const rosterLine = "for verification. (Builtin `scout` and"
     skills.push({
       dir: "gh-delegate",
       content: [
@@ -918,27 +892,6 @@ export function buildPiSkills(opts: {
           : "Send finished work to reviewer for assessment.",
       ].join("\n"),
     })
-    if (piAdvisorModel(opts.profileId)) {
-      skills.push({
-        dir: "gh-advisor",
-        content: [
-          "---",
-          "name: gh-advisor",
-          "description: Advisory review of the final plan before presenting it. Use when the lead has a plan ready.",
-          "---",
-          "",
-          "# Advisor review",
-          "",
-          "The lead plans directly (there is no Plan subagent). For a single final-plan",
-          "review call `mcp__gh-router-peers__advisor` (load it with `tool_search` if it",
-          "is not in the tool list yet) with a self-contained brief: objective, current",
-          "job, verified evidence, confidence, and one neutral question. It is cold-start",
-          "and advisory only: it never executes and never overrides verification. The",
-          "same-named `advisor` subagent is a bounded, deprecated alias for interactive",
-          "follow-ups — prefer the tool for the one-shot review.",
-        ].join("\n"),
-      })
-    }
   }
   return skills
 }
@@ -987,17 +940,5 @@ export function buildPiPrompts(opts: {
       ].join("\n"),
     },
   ]
-  if (piAdvisorModel(opts.profileId)) {
-    prompts.push({
-      name: "plan-review",
-      content: [
-        "---",
-        'description: Advisory review of the current plan before presenting',
-        'argument-hint: "[plan]"',
-        "---",
-        "For a single advisory review of the final plan, call mcp__gh-router-peers__advisor with a self-contained brief before presenting it: ${1:-the current plan}. Use the same-named subagent only as a bounded deprecated alias for a follow-up.",
-      ].join("\n"),
-    })
-  }
   return prompts
 }

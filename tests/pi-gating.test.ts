@@ -267,17 +267,21 @@ describe("pi --no-peers shrinks the surface", () => {
 })
 
 describe("pi --swe owns the pipeline surface", () => {
-  test("cheapest gains delegate + advisor skills and all review prompts", () => {
-    const dirs = buildPiSkills({
-      profileId: "cheapest",
-      peers: true,
-      swe: true,
-    }).map((s) => s.dir)
-    expect(dirs).toEqual(["gh-oracle", "gh-delegate", "gh-advisor"])
-    const names = buildPiPrompts({ profileId: "cheapest", swe: true }).map(
-      (p) => p.name,
-    )
-    expect(names).toEqual(["review", "parallel-review", "plan-review"])
+  test("every profile gains the same delegate skill and review prompts", () => {
+    // `gh-advisor` and `/plan-review` existed to point at the deprecated
+    // `advisor` subagent. With the consults on the MCP tools only, the advisor
+    // prose in the digest already covers it and no profile needs a skill or a
+    // prompt of its own — so cheapest and balanced are now identical here.
+    for (const profileId of ["cheapest", "cheapest2", "balanced", "balanced2", "local2"] as const) {
+      const dirs = buildPiSkills({
+        profileId,
+        peers: true,
+        swe: true,
+      }).map((s) => s.dir)
+      expect(dirs).toEqual(["gh-oracle", "gh-delegate"])
+      const names = buildPiPrompts({ profileId, swe: true }).map((p) => p.name)
+      expect(names).toEqual(["review", "parallel-review"])
+    }
   })
 
   test("balanced gains delegate but stays advisor-free", () => {
@@ -321,18 +325,17 @@ describe("pi local profiles carry the consultants they can reach locally", () =>
     expect(local2[0].content).toContain("mcp__gh-router-peers__oracle")
   })
 
-  test("--swe names the consultant both local profiles actually have", () => {
-    const local = buildPiSkills({ profileId: "local", swe: true })
-    expect(local.map((s) => s.dir)).toEqual(["gh-oracle", "gh-delegate"])
-    const localDelegate = local.find((s) => s.dir === "gh-delegate")
-    expect(localDelegate?.content).toContain("`oracle` for consults")
-    // No Advisor on `local`: the roster sentence must not promise one.
-    expect(localDelegate?.content).not.toContain("`advisor`")
-
-    const local2 = buildPiSkills({ profileId: "local2", swe: true })
-    expect(local2.map((s) => s.dir)).toEqual(["gh-oracle", "gh-delegate", "gh-advisor"])
-    const local2Delegate = local2.find((s) => s.dir === "gh-delegate")
-    expect(local2Delegate?.content).toContain("`oracle`/`advisor` for consults")
+  test("--swe names no consultant on either local profile", () => {
+    // Both consults are MCP tools, not roster agents, so the delegate skill
+    // describes the roster alone. It used to compose a per-profile consultant
+    // sentence for the alias that no longer exists.
+    for (const profileId of ["local", "local2"] as const) {
+      const skills = buildPiSkills({ profileId, swe: true })
+      expect(skills.map((s) => s.dir)).toEqual(["gh-oracle", "gh-delegate"])
+      const delegate = skills.find((s) => s.dir === "gh-delegate")
+      expect(delegate?.content).not.toContain("oracle")
+      expect(delegate?.content).not.toContain("advisor")
+    }
   })
 })
 
