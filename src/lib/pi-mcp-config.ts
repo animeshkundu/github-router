@@ -83,11 +83,28 @@ export const PI_MCP_SESSION_ID_HEADER = "x-claude-code-session-id"
 export const PI_MCP_EXPOSURE = "deferred"
 
 /**
- * Pi's MCP default is 60 s per request, too short for a `max`-effort local
- * consult plus up to three transport attempts; 300 s leaves enough room.
- * Pi resets this timer on progress notifications from the server.
+ * Pi's MCP default is 60 s per request, too short for a one-shot `max`-effort
+ * consultant dispatch plus up to three transport attempts; 300 s leaves enough
+ * room on consult-carrying entries. Pi resets this timer on progress
+ * notifications from the server. Other groups omit the key and keep Pi's
+ * shorter default.
  */
 export const PI_MCP_REQUEST_TIMEOUT_SECONDS = 300
+
+/**
+ * Whether a group carries the long-running one-shot `oracle` / `advisor`
+ * consult tools.
+ *
+ * Only `peers` dispatches a consultant: one model call at `max` effort may make
+ * up to three transport attempts, and the 300 s budget exists for that call.
+ * Applying it to other groups would loosen the deadline for tools that should
+ * fail fast, leaving the model waiting five minutes on a call that ought to
+ * have been rejected. This predicate is the single source of truth for which
+ * generated entries carry a `timeout`.
+ */
+export function carriesConsultTools(group: string): boolean {
+  return group === "peers"
+}
 
 export interface PiMcpGroupEntry {
   /** Scoped MCP group name; also the suffix of the server key. */
@@ -374,7 +391,9 @@ export async function writePiMcpJson(opts: {
       url: `${opts.serverUrl}/mcp/${group.group}`,
       headers,
       exposure: PI_MCP_EXPOSURE,
-      timeout: PI_MCP_REQUEST_TIMEOUT_SECONDS,
+      ...(carriesConsultTools(group.group)
+        ? { timeout: PI_MCP_REQUEST_TIMEOUT_SECONDS }
+        : {}),
       description: group.description,
     }
   }

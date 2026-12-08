@@ -214,12 +214,15 @@ brings that the adapter could not: `tool_search`, MCP resources, per-server
 `exposure` / `toolExposure` / `timeout`, and the `mcp_servers` system-prompt
 roster.
 
-**Every router-owned entry sets `timeout: 300`**, in seconds per request.
-Pi's own default is 60 seconds, too short for a `max`-effort local consultant
-call plus up to three transport attempts, so the generated timeout covers
-`oracle` and `advisor` consults as well as the other groups. Progress
-notifications from the server reset that per-request timer, so a long consult
-that keeps reporting progress is not cut off at 300 seconds of wall time.
+**Only the `peers` entry sets `timeout: 300`**, in seconds per request.
+`peers` is the only group carrying the long-running one-shot `oracle` and
+`advisor` consultant calls: a single `max`-effort model dispatch may make up to
+three transport attempts, and Pi's own 60-second default is too short for that
+budget. Every other group omits the key and keeps Pi's 60-second default, so a
+stuck call there fails fast instead of borrowing the consultant's allowance.
+Progress notifications from the server reset the per-request timer, so a long
+consult that keeps reporting progress is not cut off at 300 seconds of wall
+time.
 
 **All servers are `deferred`.** Pi lists a deferred server in the
 `mcp_servers` section of the system prompt with one line from its `description`
@@ -257,8 +260,9 @@ the index is ready, labelled lexical otherwise) and `web` is Copilot-backed, so
 there is no configuration where withholding it buys anything.
 
 **Entry shape.** Each entry is `type: "http"` with the scoped URL
-`<serverUrl>/mcp/<group>`, `exposure: "deferred"`, `timeout: 300` (seconds
-per request), a `description`, and three headers:
+`<serverUrl>/mcp/<group>`, `exposure: "deferred"`, a `description`, and three
+headers; the `peers` entry alone also carries `timeout: 300` (seconds per
+request):
 
 - `Authorization: Bearer ${GH_ROUTER_HOOK_NONCE}` — a placeholder Pi expands
   from the child env at connect time, never a token on disk.

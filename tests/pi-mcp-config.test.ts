@@ -11,6 +11,7 @@ import {
   PI_MCP_SERVER_PREFIX,
   PI_MCP_SESSION_ID_HEADER,
   PI_MCP_WORKSPACE_PLACEHOLDER,
+  carriesConsultTools,
   peersGroupDescription,
   piMcpServerKey,
   readMcpServerKeys,
@@ -47,6 +48,7 @@ afterEach(async () => {
   await Promise.all(tmpDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })))
 })
 
+const PEERS = { group: "peers", description: "peers group" }
 const ADO = { group: "ado", description: "ado group" }
 const KUSTO = { group: "kusto", description: "kusto group" }
 
@@ -267,7 +269,6 @@ describe("writePiMcpJson", () => {
         "X-GH-Workspace": PI_MCP_WORKSPACE_PLACEHOLDER,
       },
       exposure: "deferred",
-      timeout: PI_MCP_REQUEST_TIMEOUT_SECONDS,
       description: "ado group",
     })
     expect(written.mcpServers["gh-router-kusto"].url).toBe("http://127.0.0.1:8787/mcp/kusto")
@@ -311,21 +312,28 @@ describe("writePiMcpJson", () => {
     })
   })
 
-  test("every entry carries one timeout long enough for a consult", async () => {
+  test("only the consult-carrying peers entry gets the long timeout", async () => {
     expect(PI_MCP_REQUEST_TIMEOUT_SECONDS).toBeGreaterThanOrEqual(180)
     const mirror = await tmpdir()
     await writePiMcpJson({
       mirrorDir: mirror,
       workspace: await tmpdir(),
       serverUrl: "http://127.0.0.1:8787",
-      groups: [ADO, KUSTO],
+      groups: [PEERS, ADO, KUSTO],
     })
     const written = JSON.parse(await fs.readFile(path.join(mirror, "mcp.json"), "utf8"))
-    const timeouts = Object.values<{ timeout: number }>(written.mcpServers).map((e) => e.timeout)
-    expect(timeouts).toEqual([
-      PI_MCP_REQUEST_TIMEOUT_SECONDS,
-      PI_MCP_REQUEST_TIMEOUT_SECONDS,
-    ])
+    const peers = written.mcpServers["gh-router-peers"]
+    expect(peers.timeout).toBe(PI_MCP_REQUEST_TIMEOUT_SECONDS)
+    expect(peers.timeout).toBeGreaterThanOrEqual(180)
+    // The other groups keep Pi's 60 s default: a stuck tool call there should
+    // fail fast instead of borrowing the consultant's one-shot budget.
+    for (const group of [ADO, KUSTO]) {
+      const entry = written.mcpServers[piMcpServerKey(group.group)]
+      expect(entry).not.toHaveProperty("timeout")
+      expect("timeout" in entry).toBe(false)
+      expect(carriesConsultTools(group.group)).toBe(false)
+    }
+    expect(carriesConsultTools(PEERS.group)).toBe(true)
   })
 
   test("every entry is deferred, so no server can stall the first prompt", async () => {
