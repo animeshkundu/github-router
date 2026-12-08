@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { tmpdir } from "node:os"
 import {
   PASTE_END,
   PASTE_START,
@@ -11,7 +10,10 @@ import {
 } from "~/lib/pi-paste-flat"
 import { buildPiExtensionSource } from "~/lib/pi-extension"
 
-const SANDBOX = join(tmpdir(), `gh-router-pi-paste-${process.pid}`)
+// Inside the repo, not in the OS temp dir: Bun's loader resolves an import
+// from /var/folders on macOS through /private/var and the module is not found
+// (the same reason tests/pi-add-dir.test.ts keeps its sandbox here).
+const SANDBOX = join(process.cwd(), "node_modules", ".cache", "gh-router-pi-paste")
 mkdirSync(SANDBOX, { recursive: true })
 afterAll(() => rmSync(SANDBOX, { recursive: true, force: true }))
 
