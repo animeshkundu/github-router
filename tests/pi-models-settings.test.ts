@@ -455,6 +455,10 @@ describe("pi models.json local profiles", () => {
         browseEnabled: false,
       }) as { subagents?: { agentOverrides?: Record<string, { disabled?: boolean }> } }
       expect(settings.subagents?.agentOverrides?.["oracle"]).toEqual({ disabled: true })
+      // `pi-subagents` resolves an alias through the SAME effective list the
+      // override removes the agent from, so disabling `oracle` also takes its
+      // `aliases: advisor` with it. Naming the alias was the other way back in.
+      expect(settings.subagents?.agentOverrides?.["advisor"]).toBeUndefined()
     }
   })
 
