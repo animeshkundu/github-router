@@ -1502,7 +1502,9 @@ export function buildPiSettingsJson(opts: {
               // builtin from discovery and from `subagent({action:'list'})`),
               // and it is emitted unconditionally rather than behind
               // `piOracleEnabled`, which returns `true` on every profile and so
-              // never fired.
+              // never fired. A snapshotted user entry that names another field
+              // but not `disabled` keeps this one (see
+              // `mergeSubagentsSettings`); an explicit `disabled: false` wins.
               oracle: { disabled: true },
             },
           },
