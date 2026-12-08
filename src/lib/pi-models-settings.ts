@@ -1,8 +1,5 @@
 import { FRESH_CONSULT_CONTRACT } from "./claude-md-injection"
-import {
-  LOCAL_CONSULT_REDACTION_LINE,
-  LOCAL_CONSULT_REDACTION_NOTE,
-} from "./local-consult-redaction"
+import { LOCAL_CONSULT_REDACTION_LINE } from "./local-consult-redaction"
 import { profileDescriptor } from "./launch-profile"
 import { LOCAL_PROFILE_TIER_MODELS } from "./local-profile-contract"
 import { LAUNCH_SECRET_HEADER } from "./messages-identity-preflight"
@@ -285,6 +282,12 @@ export function piOracleToolReachable(profileId: PiProfileId): boolean {
   return allowlist === undefined || allowlist.has("oracle")
 }
 
+/** Whether the Copilot-served `advisor` MCP tool is callable on this profile. */
+export function piAdvisorToolReachable(profileId: PiProfileId): boolean {
+  const allowlist = piPersonaAllowlist(profileId)
+  return allowlist === undefined || allowlist.has("advisor")
+}
+
 /**
  * Whether this profile has a consultant at all.
  *
@@ -300,13 +303,15 @@ export function piOracleEnabled(_profileId: PiProfileId): boolean {
 }
 
 /**
- * Which model answers the `oracle` subagent.
+ * Which model answers the Oracle.
  *
- * Always a real id: a Copilot slug on every profile whose consult is billed,
- * and the local lead tier (`opus`) on `local`, whose consult goes to the local
- * endpoint like the rest of its turns. The transport is not this function's
- * business — `piContractFor(profileId).consultTransport` is — so a caller that
- * needs to know where the consult runs must ask the contract.
+ * The Oracle is the `mcp__gh-router-peers__oracle` MCP tool; this is the model
+ * that tool dispatches, rendered into the mirror's `models.json` so the row has
+ * a live id to resolve. Always a real id: a Copilot slug on every profile whose
+ * consult is billed, and the local lead tier (`opus`) on `local`, whose consult
+ * goes to the local endpoint like the rest of its turns. The transport is not
+ * this function's business — `piContractFor(profileId).consultTransport` is —
+ * so a caller that needs to know where the consult runs must ask the contract.
  */
 export function piOracleModel(profileId: PiProfileId): string | undefined {
   return piOracleEnabled(profileId)
@@ -323,8 +328,14 @@ export function piOracleThinking(profileId: PiProfileId): string | undefined {
 /**
  * Advisor row. Cheapest-family launches carry one; `balanced` is advisor-free
  * by design and `local` mirrors that (no Advisor). `local2` is the one local
- * profile with an Advisor, and it is Copilot-served (`gpt-6.2-sol`) — the
- * Advisor always runs on a real Copilot model, never on the local endpoint.
+ * profile with an Advisor, and it is Copilot-served (`gpt-6.2-sol`).
+ *
+ * `cheaplocal` never reaches this function: `pi.ts` refuses that launch
+ * outright (`Pi's model settings bind one provider per profile`), so the
+ * Advisor it serves over local egress has no Pi row. The contract call below
+ * would answer for it if Pi ever supported the profile, which is the one thing
+ * to revisit then — the transport branch, not this signature, is what would
+ * need to change.
  */
 export function piAdvisorModel(
   profileId: PiProfileId,
@@ -1479,11 +1490,22 @@ export function buildPiSettingsJson(opts: {
               "codex-exec-writer": { disabled: true },
               "cursor-agent": { disabled: true },
               "cursor-agent-writer": { disabled: true },
-              // Every profile emits an oracle file today, so this entry is the
-              // belt: a profile that ever drops its own file would otherwise
-              // hand the slot to the builtin `oracle`, which also owns the
-              // `advisor` alias, on a model of its choosing.
-              ...(piOracleEnabled(opts.profileId) ? {} : { oracle: { disabled: true } }),
+              // The bundled `oracle` must never reclaim this slot. A custom
+              // agent file replaces the bundled definition wholesale, so while
+              // gh-router emitted `agents/oracle.md` its own file won the name
+              // and the builtin was never loaded. That file is gone: the
+              // canonical consult is the MCP tool, and the builtin would come
+              // back with `read, grep, find, ls, bash`, `defaultContext: fork`
+              // and its own `aliases: advisor` — a tool-bearing, forked,
+              // read-capable agent in the exact slot this change just made
+              // tool-less. `disabled: true` is the supported seam (it hides a
+              // builtin from discovery and from `subagent({action:'list'})`),
+              // and it is emitted unconditionally rather than behind
+              // `piOracleEnabled`, which returns `true` on every profile and so
+              // never fired. A snapshotted user entry that names another field
+              // but not `disabled` keeps this one (see
+              // `mergeSubagentsSettings`); an explicit `disabled: false` wins.
+              oracle: { disabled: true },
             },
           },
         }
@@ -1496,28 +1518,11 @@ function agentFileName(name: string): string {
 }
 
 /**
- * The oracle's tool set: empty, on purpose.
- *
- * The Oracle contract is ONE SHOT — ask and answer — on every transport. The
- * MCP persona already conforms (`dispatchModelCall` sends `instructions` plus a
- * single user message over `/v1/responses`, `stream: false`, `writeCapable:
- * false`); a Pi subagent with read/grep/bash was the odd one out, because it
- * could run its own investigation loop and answer from something the caller
- * never saw. A consult that reads its own evidence is not a second opinion on
- * the caller's evidence, it is a third party guessing at it.
- *
- * `tools: ""` parses to an EMPTY allowlist with `explicitToolAllowlist: true`
- * (pi-subagents `parseFrontmatterList("")` → `[]`), which is a genuinely
- * tool-less child, verified by driving `discoverAgentsAll` against an emitted
- * mirror. Dropping the key would instead leave `explicitToolAllowlist: false`
- * and inherit EVERY tool — the opposite of the intent.
- */
-const ORACLE_TOOLS = ""
-
-/**
  * Deep-merge the `subagents` settings key across the snapshot/user and
- * built layer. Only `agentOverrides` merges (per-agent, user wins);
- * every other `subagents` sub-key follows the standard rule (built wins
+ * built layer. `agentOverrides` merges per-agent and the user wins, EXCEPT
+ * that a `disabled: true` this launcher emits survives an entry that does not
+ * mention `disabled` at all.
+ * Every other `subagents` sub-key follows the standard rule (built wins
  * when present, else user survives). Non-object inputs are ignored so a
  * corrupt user file degrades to built-only instead of crashing launch.
  */
@@ -1538,7 +1543,7 @@ export function mergeSubagentsSettings(
   const builtOverrides = built?.["agentOverrides"] as Record<string, unknown> | undefined
   const mergedOverrides =
     userOverrides || builtOverrides
-      ? { ...builtOverrides, ...userOverrides }
+      ? mergeAgentOverrides(builtOverrides, userOverrides)
       : undefined
   return {
     ...user,
@@ -1547,20 +1552,57 @@ export function mergeSubagentsSettings(
   }
 }
 
+/**
+ * Per-agent override merge: the user's entry wins wholesale, except that a
+ * `disabled: true` this launcher emits is carried into an entry that is silent
+ * about `disabled`.
+ *
+ * The carrier is not a style choice. A shallow per-agent spread replaces our
+ * `{disabled: true}` with the user's `{thinking: "high"}` — the shape the
+ * `pi-subagents` admin UI writes when someone tunes a role — and the builtin
+ * `oracle` comes back as a tool-bearing, `defaultContext: fork` agent whose
+ * `aliases` include `advisor`, resurrecting both consult surfaces this launch
+ * deliberately replaced with MCP tools. A user who never mentioned `disabled`
+ * did not ask for that. An explicit `disabled: false` still wins: turning a
+ * disable off is a real decision, and silently overriding it would be the same
+ * bug in the other direction.
+ */
+function mergeAgentOverrides(
+  builtOverrides: Record<string, unknown> | undefined,
+  userOverrides: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...builtOverrides, ...userOverrides }
+  for (const [name, builtEntry] of Object.entries(builtOverrides ?? {})) {
+    if (!isDisabledOverride(builtEntry)) continue
+    const userEntry = userOverrides?.[name]
+    if (!userEntry || typeof userEntry !== "object" || Array.isArray(userEntry)) continue
+    const fields = userEntry as Record<string, unknown>
+    if ("disabled" in fields) continue
+    merged[name] = { ...fields, disabled: true }
+  }
+  return merged
+}
+
+function isDisabledOverride(entry: unknown): boolean {
+  return Boolean(
+    entry
+    && typeof entry === "object"
+    && !Array.isArray(entry)
+    && (entry as Record<string, unknown>)["disabled"] === true,
+  )
+}
+
 function roleDescription(
   profileId: PiProfileId,
   role: PiNativeRole,
 ): string {
   // Nested-delegation channel note: General-Purpose is the native role with
-  // the reviewer/oracle nesting grant, so only it can consult the oracle
-  // subagent directly. Explore is a leaf; the reviewer is a leaf EXCEPT
-  // where it holds the advisor edge (its description says so there). Both
-  // surface open questions in their report and the lead (or General-Purpose)
-  // consults oracle. `local` may have no oracle, and the note must not name
-  // one then: an advertised target the roster lacks is a wasted turn for
-  // whoever follows it.
-  const consultNote = piOracleEnabled(profileId)
-    ? " May consult the oracle subagent when a decision feels risky."
+  // the reviewer edge, so only it can hand work on. Explore is a leaf.
+  // Consults are MCP calls, not subagents — the deprecated `oracle` and
+  // `advisor` aliases are gone — so a description points at the tool and names
+  // no roster target behind it.
+  const consultNote = piOracleToolReachable(profileId)
+    ? " May call mcp__gh-router-peers__oracle when a decision feels risky."
     : ""
   if (role.name === "Explore") {
     return "Fast read-only recon: locate code, answer evidence questions, return compressed context."
@@ -1575,10 +1617,13 @@ function roleDescription(
   if (isBalancedFamily(profileId)) {
     return "Behavior-changing review only: assess a change, narrow scope with search first, delegate targeted discovery to Explore rather than sweeping the repo."
   }
-  // Cheapest family: the advertised description has to match the grant, or
-  // the lead reads a leaf into a roster that has an advisor edge behind it.
-  return piAdvisorModel(profileId)
-    ? "Code review and assessment, including reproducing and root-causing a failure. May consult its advisor subagent on uncertainty it cannot settle by evidence."
+  // The advertised description has to match the surface. It names the MCP
+  // tool, never a roster target: the alias this used to point at is gone, and
+  // an advertised agent a profile cannot launch is a wasted turn for whoever
+  // follows it. The same reasoning covers a profile whose allow-list withheld
+  // the tool, so that case says nothing about a consult at all.
+  return piAdvisorToolReachable(profileId)
+    ? "Code review and assessment, including reproducing and root-causing a failure. May call mcp__gh-router-peers__advisor on uncertainty it cannot settle by evidence."
     : "Code review and assessment, including reproducing and root-causing a failure."
 }
 
@@ -1591,31 +1636,30 @@ function roleDescription(
  * files stay small enough to inline cheaply.
  *
  * Load-bearing semantics (verified against pi-subagents docs + source):
-  * - `reviewer`/`oracle` intentionally SHADOW the same-named builtins
-  *   wholesale (user scope wins; omitted fields are NOT inherited). That
-  *   is how the roster pins gh-router models/thinking for cost control.
-  *   The shadowed `advisor` alias dies with the builtin oracle definition,
-  *   which is why `advisor` ships as its own file on cheapest.
-  *   Shadowing deliberately does NOT inherit `contact_supervisor` on
-  *   reviewer (leaf) or `defaultContext: fork` on oracle (fresh keeps
-  *   the cold-start consultant contract). Note that a strict `tools`
-  *   allowlist is no longer the whole story for core tools: a live
-  *   cheapest reviewer run, whose file never lists `contact_supervisor`,
-  *   hit that tool anyway (`contact_supervisor` in its transcript), so the
-  *   runtime does hand core slots to a background child regardless of the
-  *   allowlist. Omitting it is still the right emission — the differentiator
-  *   is the body: our reviewer's prompt never asks the supervisor for
-  *   anything, which is what kept the paging noise away.
-  * - `allowedAgents` only narrows an existing nesting grant, so every
-  *   delegating agent also sets `allowNestedSubagents: true` and lists
-  *   `subagent` in `tools`. Two edges exist: General-Purpose →
-  *   reviewer/oracle, and the reviewer → its consultant (balanced:
-  *   Explore; Advisor-bearing profiles: `advisor`, the cheapest-family
-  *   protege grant that mirrors the Claude path's capped reviewer
-  *   rounds). Depth reaches 3 on balanced
-  *   (lead → General-Purpose → reviewer → Explore), covered by
-  *   `PI_SUBAGENT_MAX_DEPTH=3` in the launch env (default guard is 2).
-  * - NO `async` key on any file, deliberately. pi-subagents runs a
+ * - `reviewer` intentionally SHADOWS the same-named builtin wholesale (user
+ *   scope wins; omitted fields are NOT inherited). That is how the roster pins
+ *   gh-router models/thinking for cost control, and shadowing deliberately does
+ *   NOT inherit `contact_supervisor` on reviewer (a verdict-only leaf).
+ * - There is no `oracle` or `advisor` agent file. Both consults are MCP tools,
+ *   so the roster publishes three agents and the bundled `oracle` — which
+ *   carries `aliases: advisor`, `read`/`grep`/`find`/`ls`/`bash` and
+ *   `defaultContext: fork` — is disabled in settings rather than shadowed.
+ *   Note that a strict `tools`
+ *   allowlist is no longer the whole story for core tools: a live
+ *   cheapest reviewer run, whose file never lists `contact_supervisor`,
+ *   hit that tool anyway (`contact_supervisor` in its transcript), so the
+ *   runtime does hand core slots to a background child regardless of the
+ *   allowlist. Omitting it is still the right emission — the differentiator
+ *   is the body: our reviewer's prompt never asks the supervisor for
+ *   anything, which is what kept the paging noise away.
+ * - `allowedAgents` only narrows an existing nesting grant, so every
+ *   delegating agent also sets `allowNestedSubagents: true` and lists
+ *   `subagent` in `tools`. Exactly two edges exist, and neither names a
+ *   consultant: General-Purpose → reviewer, and balanced's reviewer →
+ *   Explore. Depth stays 2 (lead → General-Purpose → reviewer); the third
+ *   level the advisor grant used to reach is gone with the alias, and
+ *   `PI_SUBAGENT_MAX_DEPTH=3` remains the ceiling that would allow it.
+ * - NO `async` key on any file, deliberately. pi-subagents runs a
   *   single-agent launch in the background when the call omits `async`
   *   (`asyncByDefault`, default true), and background children are the
   *   ones that DO load the parent's ambient extensions
@@ -1643,10 +1687,11 @@ export function buildPiAgentFiles(
   profileId: PiProfileId,
 ): Record<string, string> {
   const files: Record<string, string> = {}
-  // The consultant this profile carries (absent on `balanced`/`local`). Read
-  // once here: it gates both the reviewer's protege edge and the prose that
-  // names it, and every surface must agree on whether the role exists.
-  const advisor = piAdvisorModel(profileId)
+  // Whether this profile can reach the advisor MCP tool. Read once here so the
+  // reviewer's prose and the reviewer's grants cannot disagree with the digest
+  // about whether a consult exists. There is no advisor AGENT to gate any more:
+  // the role is a tool call, so nothing in this function depends on a model id.
+  const advisorTool = piAdvisorModel(profileId) !== undefined && piAdvisorToolReachable(profileId)
   // Same predicate as the digest's `gatheringSteer`: the four profiles whose
   // leads gather for themselves, plus the subagents that gather for them.
   const gatheringSteer = isCheapestFamily(profileId) || isLocalFamily(profileId)
@@ -1656,8 +1701,10 @@ export function buildPiAgentFiles(
     // `watchdog_diff` (diff-anchored review) is provided by the
     // pi-subagents runtime, like the delegation primitives — no extra
     // package needed. The reviewer lists `subagent` exactly when it holds a
-    // nesting grant: balanced (→ Explore) or an Advisor-bearing profile
-    // (→ `advisor`). The grant is inert without the tool.
+    // nesting grant, and after this change only balanced's reviewer does
+    // (→ Explore): the advisor edge the cheapest family used to grant here is
+    // gone, because a consult is an MCP tool call that needs no grant. The
+    // grant is inert without the tool, so the two are set together below.
     //
     // Bare comma form (no brackets), matching every pi-subagents
     // builtin file. `contact_supervisor` is listed ONLY on the writer, by
@@ -1667,7 +1714,12 @@ export function buildPiAgentFiles(
     // them — a live cheapest reviewer transcript shows a
     // `contact_supervisor` call from a file that never listed the tool — so
     // the omission here is a prompt-level contract, not a capability fence.)
-    const reviewerDelegates = isBalancedFamily(profileId) || advisor !== undefined
+    // Balanced is the only profile whose reviewer holds a nesting grant
+    // (`allowedAgents: Explore`). The advisor-bearing profiles used to add one
+    // for the deprecated `advisor` alias; with the alias gone there is no
+    // roster target left, so the `subagent` tool would be inert — and an inert
+    // tool in an allowlist is an invitation to waste a turn.
+    const reviewerDelegates = isBalancedFamily(profileId)
     const tools = isImplementer
       ? "read, grep, find, ls, bash, edit, write, subagent, contact_supervisor"
       : isReviewer
@@ -1704,31 +1756,26 @@ export function buildPiAgentFiles(
       // Aliases absorb builtin `worker` traffic (`developer/coder` plus
       // `implementer/develop`, all builtin-worker aliases);
       // `acceptanceRole: writer` restores the builtin worker's acceptance
-      // inference that shadowing would otherwise drop. The oracle edge is
-      // conditional on the role actually existing: a grant naming an agent the
-      // roster lacks is a dangling target, and an advertised target the model
-      // cannot reach is a wasted turn for whoever follows it.
+      // inference that shadowing would otherwise drop. The grant names the
+      // reviewer ONLY: `oracle` used to ride here, and with the deprecated
+      // alias gone that target would be dangling — an advertised agent the
+      // roster cannot launch is a wasted turn for whoever follows it. Consults
+      // are MCP tools, which need no grant.
       lines.push(
         "aliases: worker, developer, coder, implementer, develop",
         "acceptanceRole: writer",
         "allowNestedSubagents: true",
-        piOracleEnabled(profileId)
-          ? "allowedAgents: reviewer, oracle"
-          : "allowedAgents: reviewer",
+        "allowedAgents: reviewer",
       );
     }
     if (isBalancedFamily(profileId) && isReviewer) {
       lines.push("allowNestedSubagents: true", "allowedAgents: Explore");
     }
-    // The cheapest-family protege grant, the Pi half of the contract the
-    // Claude path implements in `codex-mcp-config.ts` (`PROTEGE_APPENDICES`):
-    // the reviewer may consult the profile's Advisor directly instead of
-    // escalating a question it cannot settle. Conditional on the role
-    // existing, because `allowedAgents` naming a missing agent is a dangling
-    // target the model then wastes turns on.
-    if (advisor && isReviewer) {
-      lines.push("allowNestedSubagents: true", "allowedAgents: advisor");
-    }
+    // The reviewer used to hold a `subagent` grant plus `allowedAgents:
+    // advisor` so it could reach the deprecated alias. Both are gone with the
+    // alias: the MCP tool is not a roster target, so the grant would only
+    // widen the reviewer's reach for no consult. Balanced keeps its Explore
+    // grant above; every other profile's reviewer is a leaf.
     lines.push("---", "");
     // Gathering steer for the leads that gather, plus the three subagents that
     // gather for them on those profiles. `gatheringSteer` mirrors the digest's
@@ -1778,19 +1825,21 @@ export function buildPiAgentFiles(
         "You have no shell: cite the test commands for the lead to run rather than executing them.",
         "Do not rewrite code outside small, clearly-marked suggestions.",
       );
-      if (advisor) {
+      if (advisorTool) {
         lines.push(
-          "You may consult the `advisor` subagent, the profile's own consultant,",
-          "on the Advisor contract the lead uses: it sees only the brief you write.",
+          "For a single consult call `mcp__gh-router-peers__advisor` (load it with",
+          "`tool_search` if it is not in the tool list yet); it is the one-shot",
+          "consult and sees only the brief you write. There is no advisor subagent to",
+          "launch: the tool is the only surface, so do not go looking for one.",
           "You own the verdict; the advisor is counsel, never authority: it never",
           "approves, vetoes, or decides for you.",
-          "Budget: at most 5 advisor rounds per review — one round is one back-and-forth",
-          "exchange. Spend them only on consequential uncertainty that code, builds, or tests",
-          "cannot settle: a changed assumption, conflicting evidence, an approach that will",
-          "not converge, or a severity call with merge-blocking consequences. Never consult for",
-          "routine verification, progress narration, or completion ritual — run the check",
-          "yourself. State the question, your evidence with file:line citations, the credible",
-          "alternatives, and what evidence would change your verdict. If the advisor disagrees,",
+          "Budget: at most 5 advisor calls per review. Spend them only on consequential",
+          "uncertainty that code, builds, or tests cannot settle: a changed assumption,",
+          "conflicting evidence, an approach that will not converge, or a severity call",
+          "with merge-blocking consequences. Never consult for routine verification,",
+          "progress narration, or completion ritual — run the check yourself. State the",
+          "question, your evidence with file:line citations, the credible alternatives,",
+          "and what evidence would change your verdict. If the advisor disagrees,",
           "evaluate on the merits: adopt what is right with a one-line reason, defend what you",
           "verified with evidence, and record the disagreement in your report. Do not delegate",
           "to any other agent.",
@@ -1811,69 +1860,6 @@ export function buildPiAgentFiles(
       );
     }
     files[`agents/${agentFileName(role.name)}`] = `${lines.join("\n")}\n`;
-  }
-  // Oracle consultant agent (every profile except `local`, which has no
-  // consultant at all — see `piOracleEnabled`). Advisory only: challenges
-  // assumptions, never edits. Cold-start fresh context matches the MCP
-  // `peers/oracle` tool contract (stateless query + context, no transcript),
-  // deliberately unlike the builtin's forked decision-consistency role.
-  const oracleModel = piOracleModel(profileId)
-  if (oracleModel) {
-    const oracle = [
-      "---",
-      "name: oracle",
-      "description: Second opinion before acting. Challenges assumptions without editing. Use when the decision itself feels risky.",
-      // Empty on purpose — see ORACLE_TOOLS. The consult is one shot.
-      `tools: ${ORACLE_TOOLS ? ORACLE_TOOLS : '""'}`,
-      `model: ${PI_PROVIDER_NAME}/${oracleModel}`,
-      `thinking: ${piOracleThinking(profileId) as string}`,
-      "advertise: true",
-      "systemPromptMode: replace",
-      "inheritProjectContext: true",
-      "defaultContext: fresh",
-      "---",
-      "",
-      "You are an oracle: a second set of eyes, consulted once per question.",
-      "You have no tools on purpose. You cannot read the repository, run",
-      "anything, or fetch what the caller did not paste in — so do not ask to.",
-      "Answer from the context you are given: name the assumptions it rests on,",
-      "say which missing fact would change your recommendation, and recommend.",
-      "Never claim to have verified, executed, approved, or merged anything.",
-      // The consultant half of the redaction contract, on the transport that
-      // needs it. This body is the ORACLE's own prompt, so it gets the note
-      // ("what you receive is a placeholder"), not the caller's instruction; the
-      // caller half rides the lead digest — see `buildPiAgentsMd`. Neither
-      // existed for `local` before: the pair only ever shipped in the cheaplocal
-      // prose, so the profile whose Oracle IS a local consult had no redaction
-      // contract on any surface.
-      ...(consultIsLocalTransport(profileId) ? [LOCAL_CONSULT_REDACTION_NOTE] : []),
-    ].join("\n");
-    files[`agents/${agentFileName("oracle")}`] = `${oracle}\n`;
-  }
-  // Advisor agent (cheapest only). Genuinely new role — the builtin has no
-  // separate advisor file (`advisor` is just an alias of builtin oracle, lost
-  // in shadowing). Balanced stays advisor-free: no file, no skill, no prompt,
-  // no prose — asserted by tests. `advisor` was read once at the top of this
-  // function: the reviewer's grant and description already depend on it.
-  if (advisor) {
-    const body = [
-      "---",
-      "name: advisor",
-      "description: Advisory plan review for the lead: review the final plan before it is presented. Never executes.",
-      "tools: read, grep, find, ls",
-      `model: ${PI_PROVIDER_NAME}/${advisor.model}`,
-      `thinking: ${advisor.thinking}`,
-      "advertise: true",
-      "systemPromptMode: replace",
-      "inheritProjectContext: true",
-      "defaultContext: fresh",
-      "---",
-      "",
-      "You review the lead's final plan and give advisory feedback only.",
-      "Confirm or challenge approach, scope, and verification steps.",
-      "You never implement, and your verdict never substitutes for verification.",
-    ].join("\n");
-    files[`agents/${agentFileName("advisor")}`] = `${body}\n`;
   }
   return files;
 }
@@ -2034,7 +2020,14 @@ export function buildPiAppendSystem(
   opts: { peers?: boolean; codeTool?: boolean; semanticReady?: boolean; bridge?: boolean } = {},
 ): string {
   const peers = opts.peers !== false;
+  // The ROLE and the TOOL are independent, and on a Pi launch they are always
+  // the same thing: `advisor` is the contract's advisor slot, `advisorTool` is
+  // whether the MCP tool is callable. They can disagree because the persona
+  // allow-list is per profile, and a digest that promised a role it cannot
+  // reach would send the lead after a -32601. A Pi launch where the role exists
+  // but the tool does not therefore names no advisor at all.
   const advisor = peers ? piAdvisorModel(profileId) : undefined;
+  const advisorTool = advisor !== undefined && piAdvisorToolReachable(profileId);
   // Gathering guidance is for the leads that gather. Balanced/balanced2 send
   // discovery to `Explore` first, so it is deliberately absent there.
   const gatheringSteer = isCheapestFamily(profileId) || isLocalFamily(profileId)
@@ -2058,15 +2051,15 @@ export function buildPiAppendSystem(
         ? `- Send work to reviewer ONLY when the change alters behavior.`
         : `- Send finished work to reviewer for assessment.`,
     )
-    // The consult sentences describe the consultant this profile HAS. `local`
-    // has none: it runs every agent turn on the local endpoint, so a sentence
-    // pointing at an oracle would route the lead into a role the roster and
-    // the peer group both refuse.
+    // The consult sentences describe the consultants this profile HAS, and
+    // they name the MCP tools only: the deprecated `oracle`/`advisor` subagents
+    // no longer exist, so pointing at one would send the lead after a target
+    // the roster cannot launch.
     if (oracle) {
       lines.push(
-        `- Ask oracle for a second opinion when the decision itself feels risky.`,
-        advisor
-          ? `- Review the final plan with advisor (advisory) before presenting it.`
+        `- Call mcp__gh-router-peers__oracle for a single second opinion when the decision itself feels risky.`,
+        advisorTool
+          ? `- Call mcp__gh-router-peers__advisor for a single final-plan review (advisory) before presenting it.`
           : `- There is no advisor in this mode: oracle is the only consultant.`,
         `- Verify, don't vote: consultant verdicts never substitute for running the tests.`,
       )
@@ -2096,11 +2089,16 @@ export function buildPiAppendSystem(
     // exist. The full contract rides the digest instead; it is the FRESH
     // variant of the same text the Claude directive uses, which is the
     // property that actually matters: the consult policy cannot drift
-    // between the two front-ends. What does differ is the transport, and it
-    // has to: Pi's `advisor` subagent is `defaultContext: fresh` with a
-    // read-only toolset, so it reads only the brief the lead writes, while
-    // the Claude path forwards a curated transcript view.
-    lines.push("", FRESH_CONSULT_CONTRACT.trimEnd());
+    // between the two front-ends. The transport is all that differs: a Pi
+    // consult is always a cold-start MCP call that reads only the brief the
+    // lead writes, while the Claude path forwards a curated transcript view.
+    if (advisorTool) {
+      lines.push(
+        "",
+        "- mcp__gh-router-peers__advisor / mcp__gh-router-peers__oracle are the only consult surfaces; there are no advisor or oracle subagents.",
+        FRESH_CONSULT_CONTRACT.trimEnd(),
+      );
+    }
   }
   lines.push("", `(${PI_MIN_VERSION_NOTE})`, "");
   return lines.join("\n");

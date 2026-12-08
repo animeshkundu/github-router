@@ -94,10 +94,11 @@ export const PI_FOREIGN_ROUTER_OWNED_AGENTS: ReadonlyArray<string> = Object.free
 
 /**
  * The router's own agent roster is NOT in the constant above: it depends on
- * the launch (`buildPiAgentFiles` writes Explore / General-Purpose / reviewer /
- * oracle / advisor, and `--no-peers` writes none), so `buildReservedNames`
- * takes it as `emittedAgents` instead. A hardcoded copy here would skip a
- * foreign `Explore` on a peerless launch that publishes no such role.
+ * the launch (`buildPiAgentFiles` writes Explore / General-Purpose / reviewer,
+ * and `--no-peers` writes none), so `buildReservedNames` takes it as
+ * `emittedAgents` instead. A hardcoded copy here would skip a foreign `Explore`
+ * on a peerless launch that publishes no such role. The router's oracle and
+ * advisor are MCP tools, not agents, so they are absent from both lists.
  */
 
 /** Foreign artifact roots. Project + user, Claude + Copilot. */

@@ -186,7 +186,11 @@ describe("launch profile selection", () => {
       expect([...descriptor.nativeRoster!].sort()).toEqual(
         ["Explore", "General-Purpose", "reviewer"],
       )
-      expect([...descriptor.personaAllowlist!]).toEqual(["oracle"])
+      // cheapest2 inherits the cheapest family's Advisor alongside its Oracle;
+      // balanced2 keeps the Oracle-only peer set.
+      expect([...descriptor.personaAllowlist!]).toEqual(
+        id === "cheapest2" ? ["oracle", "advisor"] : ["oracle"],
+      )
       // The roster comes from the family contract, not a parallel copy.
       expect([...descriptor.nativeRoster!].sort()).toEqual(
         [...contract.nativeAgentNames].sort(),
@@ -194,7 +198,8 @@ describe("launch profile selection", () => {
       expect(descriptor.allowedGroups).toEqual(
         profileDescriptor(id === "cheapest2" ? "cheapest" : "balanced").allowedGroups,
       )
-      // Oracle-only peer set, and the Oracle id is the one the contract names.
+      // Neither derived alias adds Astra; the Oracle id is the one the
+      // contract names.
       expect(descriptor.personaAllowlist!.has("astra")).toBe(false)
       expect(contract.synthesizedPeers).toEqual(["oracle"])
       expect(contract.oracleModel).toBe(oracle)

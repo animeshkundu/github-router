@@ -146,7 +146,7 @@ export const piArgs = {
     type: "boolean" as const,
     default: false,
     description:
-      "Enable the SWE pipeline surface: delegation/review skills (gh-delegate, cheapest-family gh-advisor) and the review prompt shortcuts (/review, /parallel-review, cheapest-family /plan-review). Off by default; a bare launch advertises no skills or prompts.",
+      "Enable the SWE pipeline surface: the delegation/review skills (gh-delegate) and the review prompt shortcuts (/review, /parallel-review). Off by default; a bare launch advertises no skills or prompts.",
   },
   peers: {
     type: "boolean" as const,
@@ -827,6 +827,7 @@ export const pi = defineCommand({
           profileId,
           bridge: bridgeStats ? { stats: bridgeStats, scopedRules: bridgeScoped } : undefined,
           foreign,
+          peers: peersEnabled,
         }),
       )
       // Every scoped group reaches Pi through Pi's own `mcp.json` in the

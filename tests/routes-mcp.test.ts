@@ -3614,6 +3614,74 @@ describe("launch-profile scoping (allowedGroups / allowedPersonas)", () => {
     }
   })
 
+  // The Oracle description is a routing surface: naming a tool this launch
+  // never publishes sends the model into a -32601. Fast is advisor-free by
+  // allow-list even though its family contract declares one.
+  test("fast Oracle description names no Advisor on an advisor-free launch", async () => {
+    const saved = state.models
+    try {
+      const opus = fakeModel("claude-opus-5.5", ["/v1/messages"])
+      opus.capabilities.limits = {
+        max_context_window_tokens: 1_000_000,
+        max_prompt_tokens: 872_000,
+      } as never
+      opus.capabilities.supports = {
+        adaptive_thinking: true,
+        reasoning_effort: ["high"],
+      }
+      state.models = { object: "list", data: [opus] } as never
+      const { json } = await rpc(
+        { jsonrpc: "2.0", id: 7, method: "tools/list" },
+        { auth: `Bearer ${FAST_NONCE}` },
+      )
+      const tools = (json.result as { tools: Array<{ name: string; description?: string }> }).tools
+      expect(tools.map((t) => t.name)).toContain("oracle")
+      expect(tools.map((t) => t.name)).not.toContain("advisor")
+      const oracleDesc = tools.find((t) => t.name === "oracle")?.description ?? ""
+      expect(oracleDesc.toLowerCase()).not.toContain("advisor")
+      expect(oracleDesc).toContain("not for transcript-aware framing,")
+      // The other independent gate still works: no Astra in this catalog,
+      // so no dead-end escalation is advertised either.
+      expect(oracleDesc).toContain("no escalation peer on this profile")
+    } finally {
+      state.models = saved
+    }
+  })
+
+  test("cheap Oracle description names no Advisor on an advisor-free launch", async () => {
+    const NONCE = "z".repeat(64)
+    const launch = registerLaunch({
+      profileId: "cheap",
+      nonce: NONCE,
+      secret: "cheap-advisor-prose-secret",
+      allowedGroups: new Set(["peers", "search"]),
+      allowedPersonas: new Set(["oracle"]),
+    })
+    const saved = state.models
+    try {
+      const grok = fakeModel("grok-4.6", ["/v1/responses"])
+      grok.capabilities.limits = {
+        max_context_window_tokens: 500_000,
+        max_prompt_tokens: 372_000,
+      } as never
+      grok.capabilities.supports = { reasoning_effort: ["medium"] }
+      state.models = { object: "list", data: [grok] } as never
+      const { json } = await rpc(
+        { jsonrpc: "2.0", id: 8, method: "tools/list" },
+        { auth: `Bearer ${NONCE}` },
+      )
+      const tools = (json.result as { tools: Array<{ name: string; description?: string }> }).tools
+      expect(tools.map((t) => t.name)).toContain("oracle")
+      expect(tools.map((t) => t.name)).not.toContain("advisor")
+      const oracleDesc = tools.find((t) => t.name === "oracle")?.description ?? ""
+      expect(oracleDesc.toLowerCase()).not.toContain("advisor")
+      expect(oracleDesc).toContain("not for transcript-aware framing,")
+    } finally {
+      state.models = saved
+      unregisterLaunch(launch.launchId)
+    }
+  })
+
   test("tools/call rejects a persona outside allowedPersonas with -32601, even on the unscoped union", async () => {
     const { json } = await rpc(
       {
@@ -4129,8 +4197,9 @@ describe("launch-profile scoping (allowedGroups / allowedPersonas)", () => {
       const oracleDesc = tools.find((t) => t.name === "oracle")?.description ?? ""
       expect(oracleDesc).toContain("GPT-6.2 Sol (200K context, high effort)")
       expect(oracleDesc).not.toContain("GPT-5.6 Sol")
-      // cheapest2 carries an Advisor, so its Oracle legitimately points at it.
-      expect(oracleDesc.toLowerCase()).toContain("advisor")
+      // cheapest2 still has an Advisor contract; this launch's allow-list
+      // excludes it, so the Oracle prose must not route callers there.
+      expect(oracleDesc.toLowerCase()).not.toContain("advisor")
 
       let oracleUrl = ""
       const oracleCapture: { body?: { model?: string; reasoning?: { effort?: string }; instructions?: string } } = {}
@@ -4294,7 +4363,9 @@ describe("launch-profile scoping (allowedGroups / allowedPersonas)", () => {
       expect(oracleDesc).not.toMatch(/\b(?:window|effort)\b/i)
       expect(oracleDesc).not.toMatch(/Opus/i)
       expect(oracleDesc).not.toContain("gpt-")
-      expect(oracleDesc.toLowerCase()).toContain("advisor")
+      // `cheaplocal`'s Advisor is a local alias with no MCP entry on this
+      // allow-list, so the Oracle must not name it either.
+      expect(oracleDesc.toLowerCase()).not.toContain("advisor")
       // The caller-facing half of the redaction contract. Both consultants
       // carry it, because the brief is written by the lead or the reviewer
       // before the transport is chosen.
@@ -4428,6 +4499,279 @@ describe("launch-profile scoping (allowedGroups / allowedPersonas)", () => {
       state.models = saved
       state.sessionId = savedSessionId
       configureLocalEgress({})
+      unregisterLaunch(launch.launchId)
+    }
+  })
+
+  // `cheaplocal`'s Advisor is `cheapest`'s Advisor moved onto the local
+  // endpoint. The allow-list is not what makes it work — the transport is — so
+  // this asserts the whole local contract on the Advisor: catalog-free gate,
+  // minimal wire shape with the bare tier id, the consultant's half of the
+  // redaction note, and zero AIC.
+  test("cheaplocal Advisor: local egress with a model-free descriptor", async () => {
+    const CHEAPLOCAL_ADVISOR_NONCE = "9".repeat(64)
+    const LOCAL_BASE = "http://127.0.0.1:9923/v1"
+    const launch = registerLaunch({
+      profileId: "cheaplocal",
+      nonce: CHEAPLOCAL_ADVISOR_NONCE,
+      secret: "cheaplocal-advisor-secret",
+      allowedGroups: new Set(["peers", "search"]),
+      allowedPersonas: new Set(["oracle", "advisor"]),
+    })
+    const saved = state.models
+    const savedSessionId = state.sessionId
+    try {
+      // A catalog with no advisor slug at all: `cheapestAdvisorModel` would
+      // look `opus` up here and drop the tool, so a listed advisor proves the
+      // gate branched on the transport instead of the catalog.
+      state.models = {
+        object: "list",
+        data: [fakeModel("gpt-6-luna"), fakeModel("gpt-5.6-sol")],
+      } as never
+      state.sessionId = "cheaplocal-advisor-session"
+      configureLocalEgress({ profileId: "cheaplocal", baseUrl: LOCAL_BASE })
+
+      const { json: listJson } = await rpc(
+        { jsonrpc: "2.0", id: 52, method: "tools/list" },
+        { auth: `Bearer ${CHEAPLOCAL_ADVISOR_NONCE}` },
+      )
+      const tools = (listJson.result as { tools: Array<{ name: string; description?: string }> }).tools
+      expect(tools.map((t) => t.name)).toContain("advisor")
+      const advisorTool = tools.find((t) => t.name === "advisor")
+      const advisorDesc = advisorTool?.description ?? ""
+      // The descriptor names the transport and nothing else. A window, an
+      // effort, or a slug here would be a claim about an endpoint the proxy
+      // never resolved.
+      expect(advisorDesc).toContain("the local model")
+      expect(advisorDesc).not.toMatch(/\b200K\b/)
+      expect(advisorDesc).not.toMatch(/\b(?:window|effort)\b/i)
+      expect(advisorDesc).not.toMatch(/Opus/i)
+      expect(advisorDesc).not.toContain("gpt-")
+      // The caller's redaction ask, because the brief leaves for an endpoint
+      // the operator runs.
+      expect(advisorDesc).toContain("Replace every credential, token, key, password")
+      expect(advisorDesc).toContain("placeholder")
+
+      let advisorUrl = ""
+      const advisorCapture: {
+        body?: Record<string, unknown>
+        headers?: Record<string, string>
+      } = {}
+      globalThis.fetch = mock(async (input: string | URL | Request, init?: RequestInit) => {
+        advisorUrl = input.toString()
+        if (init?.body) {
+          advisorCapture.body = JSON.parse(init.body.toString()) as Record<string, unknown>
+        }
+        advisorCapture.headers = (init?.headers ?? {}) as Record<string, string>
+        return Response.json({
+          id: "msg-local-advisor",
+          type: "message",
+          role: "assistant",
+          model: "opus",
+          content: [{ type: "text", text: "Frame it as one gate." }],
+          stop_reason: "end_turn",
+          stop_sequence: null,
+          usage: { input_tokens: 5, output_tokens: 2 },
+        })
+      }) as unknown as typeof fetch
+
+      const beforeOpus = aicSnapshot().perModel["opus"]
+      const advisorCall = await rpc(
+        {
+          jsonrpc: "2.0",
+          id: 53,
+          method: "tools/call",
+          params: {
+            name: "advisor",
+            arguments: { query: "Is one gate right?", context: "Verified: one predicate." },
+          },
+        },
+        { auth: `Bearer ${CHEAPLOCAL_ADVISOR_NONCE}` },
+      )
+      expect(advisorCall.status).toBe(200)
+      expect(advisorCall.json.error).toBeUndefined()
+
+      // The whole local wire contract for the Advisor: the same minimal shape
+      // the Oracle sends, because the same endpoint serves one of only two
+      // roles that do not think in tools.
+      expect(advisorUrl).toBe(`${LOCAL_BASE}/messages`)
+      expect(Object.keys(advisorCapture.body ?? {}).sort()).toEqual([
+        "max_tokens",
+        "messages",
+        "model",
+        "output_config",
+        "system",
+      ])
+      expect(advisorCapture.body?.model).toBe("opus")
+      expect(advisorCapture.body?.max_tokens).toBe(LOCAL_CONSULT_MAX_OUTPUT_TOKENS)
+      // `cheaplocal` declares `max` for the Advisor too, so the wire says what
+      // the contract says.
+      expect(advisorCapture.body?.output_config).toEqual({ effort: "max" })
+      const messages = advisorCapture.body?.messages as Array<{ role: string; content: unknown }>
+      expect(messages).toHaveLength(1)
+      expect(messages[0]?.role).toBe("user")
+      // The Advisor's user turn is the XML envelope, unchanged from the Copilot
+      // shape: the local endpoint receives the same brief.
+      expect(String(messages[0]?.content)).toContain("<advisor_request>")
+      expect(String(messages[0]?.content)).toContain("<ask>Is one gate right?</ask>")
+
+      // The consultant half of the redaction contract, which the Copilot
+      // Advisor never carried because nobody had asked the caller to scrub.
+      const system = String(advisorCapture.body?.system)
+      expect(system).toContain("You are Advisor")
+      expect(system).toContain("replaced with a placeholder")
+      expect(system).not.toMatch(/Opus/i)
+      expect(system).not.toContain("gpt-")
+
+      const headers: Record<string, string> = {}
+      for (const [key, value] of Object.entries(advisorCapture.headers ?? {})) {
+        headers[key.toLowerCase()] = value
+      }
+      expect(headers.authorization).toBeUndefined()
+      expect(headers["copilot-integration-id"]).toBeUndefined()
+      expect(headers["x-claude-code-session-id"]).toBe("cheaplocal-advisor-session")
+
+      const result = advisorCall.json.result as { content: Array<{ type: string; text: string }> }
+      expect(result.content).toHaveLength(1)
+      expect(result.content[0]?.text).toBe("Frame it as one gate.")
+
+      // Filed at zero AIC under the RAW id, exactly as the Oracle is.
+      expect(aicSnapshot().perModel["opus"]).toEqual({
+        nanoAiu: beforeOpus?.nanoAiu ?? 0,
+        requests: (beforeOpus?.requests ?? 0) + 1,
+      })
+      expect(aicSnapshot().perModel["claude-opus-4.6-1m"]).toBeUndefined()
+    } finally {
+      state.models = saved
+      state.sessionId = savedSessionId
+      configureLocalEgress({})
+      unregisterLaunch(launch.launchId)
+    }
+  })
+
+  // The language gate, end to end. A brief this profile refuses must not reach
+  // the endpoint at all, must not be rewritten, and must say why.
+  test("cheaplocal advisor and oracle: a CJK brief is refused before any send", async () => {
+    const GATE_NONCE = "8".repeat(64)
+    const launch = registerLaunch({
+      profileId: "cheaplocal",
+      nonce: GATE_NONCE,
+      secret: "cheaplocal-gate-secret",
+      allowedGroups: new Set(["peers"]),
+      allowedPersonas: new Set(["oracle", "advisor"]),
+    })
+    const saved = state.models
+    const savedSessionId = state.sessionId
+    try {
+      state.models = { object: "list", data: [fakeModel("gpt-5.6-sol")] } as never
+      state.sessionId = "gate-session"
+      configureLocalEgress({ profileId: "cheaplocal", baseUrl: "http://127.0.0.1:9924/v1" })
+
+      let sent = 0
+      globalThis.fetch = mock(async () => {
+        sent += 1
+        return Response.json({ ok: true })
+      }) as unknown as typeof fetch
+
+      for (const name of ["oracle", "advisor"] as const) {
+        const call = await rpc(
+          {
+            jsonrpc: "2.0",
+            id: 54,
+            method: "tools/call",
+            params: { name, arguments: { query: "Should I 拆分 the gate?", context: "Evidence." } },
+          },
+          { auth: `Bearer ${GATE_NONCE}` },
+        )
+        // A tool-error result, not a JSON-RPC protocol error: the call was
+        // understood and refused, which is what the model needs to see.
+        expect(call.json.error).toBeUndefined()
+        const result = call.json.result as { isError?: boolean; content: Array<{ type: string; text: string }> }
+        expect(result.isError).toBe(true)
+        const text = result.content[0]?.text ?? ""
+        expect(text).toContain("pre-flight rejected")
+        expect(text).toContain(name)
+        expect(text).toContain("U+62C6")
+        expect(text).toContain("Nothing was sent")
+      }
+      // The whole point of rejecting before the dispatch: no model spend, no
+      // endpoint call, no queue slot.
+      expect(sent).toBe(0)
+    } finally {
+      state.models = saved
+      state.sessionId = savedSessionId
+      configureLocalEgress({})
+      unregisterLaunch(launch.launchId)
+    }
+  })
+
+  // The gate is scoped to the local-consult profiles. `cheapest` reaches the
+  // same handler with a Copilot transport, and there a CJK brief is a
+  // prompt-quality problem, not a wrong-material signal.
+  test("cheapest advisor: a CJK brief is NOT refused (Copilot consult)", async () => {
+    const COPILOT_NONCE = "7".repeat(64)
+    const launch = registerLaunch({
+      profileId: "cheapest",
+      nonce: COPILOT_NONCE,
+      secret: "cheapest-gate-secret",
+      allowedGroups: new Set(["peers"]),
+      allowedPersonas: new Set(["oracle", "advisor"]),
+    })
+    const saved = state.models
+    try {
+      // A catalog row the Advisor gate accepts: the contract's slug, at the
+      // contract's effort, serving tool calls over `/responses`. The gate is a
+      // catalog question on this transport, so the row has to answer all of it
+      // or the tool is dropped for a reason unrelated to the language gate.
+      const advisorRow = fakeModel("gpt-5.6-sol")
+      state.models = {
+        object: "list",
+        data: [{
+          ...advisorRow,
+          capabilities: {
+            ...advisorRow.capabilities,
+            limits: { max_context_window_tokens: 200_000, max_prompt_tokens: 150_000 },
+            supports: { tool_calls: true, reasoning_effort: ["medium"] },
+          },
+        }],
+      } as never
+
+      let sent = 0
+      globalThis.fetch = mock(async () => {
+        sent += 1
+        return new Response(
+          JSON.stringify({
+            output: [
+              {
+                type: "message",
+                content: [{ type: "output_text", text: "Frame it as one gate." }],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        )
+      }) as unknown as typeof fetch
+
+      const call = await rpc(
+        {
+          jsonrpc: "2.0",
+          id: 55,
+          method: "tools/call",
+          params: {
+            name: "advisor",
+            arguments: { query: "Should I 拆分 the gate?", context: "Evidence." },
+          },
+        },
+        { auth: `Bearer ${COPILOT_NONCE}` },
+      )
+      expect(call.json.error).toBeUndefined()
+      const result = call.json.result as { isError?: boolean; content: Array<{ type: string; text: string }> }
+      expect(result.isError).toBeUndefined()
+      // The brief reached the endpoint with the CJK text intact: the gate did
+      // not scrub it either, because it did not run.
+      expect(sent).toBe(1)
+    } finally {
+      state.models = saved
       unregisterLaunch(launch.launchId)
     }
   })

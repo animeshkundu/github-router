@@ -142,7 +142,12 @@ describe("cheaplocal is a cheapest-family member, not a local one", () => {
     const cheaplocal = profileDescriptor("cheaplocal")
     expect(cheaplocal.id).toBe("cheaplocal")
     expect(cheaplocal.nativeRoster).toEqual(cheapest.nativeRoster)
-    expect(cheaplocal.personaAllowlist).toEqual(new Set(["oracle"]))
+    // The advisor persona is on the allow-list even though no model can be
+    // resolved for it here: `cheaplocal`'s consultants run over local egress,
+    // so the MCP tool is reachable while `cheapestAdvisorModel` answers
+    // undefined for a non-catalog slug. The transport, not the allow-list, is
+    // what makes the role work — see `advisorAvailability` in the MCP handler.
+    expect(cheaplocal.personaAllowlist).toEqual(new Set(["oracle", "advisor"]))
     expect(cheaplocal.personaAllowlist).toEqual(cheapest.personaAllowlist)
     expect(cheaplocal.allowedGroups).toEqual(cheapest.allowedGroups)
     expect(cheaplocal.hasCoordinator).toBe(false)

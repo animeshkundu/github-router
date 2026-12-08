@@ -77,12 +77,13 @@ describe("local profile identity", () => {
     expect([...local.personaAllowlist!]).toEqual(["oracle"])
   })
 
-  test("local2 adds no persona that local lacks, only a Copilot-served Oracle", () => {
+  test("local2 adds only the Copilot-served Advisor persona to local's Oracle", () => {
     const local = profileDescriptor("local")
     const local2 = profileDescriptor("local2")
-    // Same persona SET; the difference is the transport behind it, which the
+    // The difference is the transport behind the added Advisor, which the
     // profile contract carries (`local` = local tier, `local2` = Sol).
-    expect([...local2.personaAllowlist!]).toEqual(["oracle"])
+    expect([...local.personaAllowlist!]).toEqual(["oracle"])
+    expect([...local2.personaAllowlist!]).toEqual(["oracle", "advisor"])
     expect([...local2.allowedGroups!].sort()).toEqual([...local.allowedGroups!].sort())
   })
 

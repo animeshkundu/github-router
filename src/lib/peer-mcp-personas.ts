@@ -28,7 +28,9 @@ import { CHEAPEST_REWRITE_EFFORT } from "./cheapest-prompt-rewrite"
 import {
   PI_PROMPT_SCOPE_EFFORT,
   PI_PROMPT_SCOPE_MODEL,
+  PI_REBRIEF_PROFILE_REFUSAL,
   runPiPromptBrief,
+  runPiPromptRebrief,
 } from "./hook-prompt-brief"
 import { GEMINI_REVIEW_DEFAULT_MODEL } from "./gemini-review-model"
 import { MAX_PROFILE_MODELS } from "./max-profile-contract"
@@ -2367,6 +2369,72 @@ export const NON_PERSONA_MCP_TOOLS: ReadonlyArray<NonPersonaMcpTool> =
           const msg = err instanceof Error ? err.message : String(err)
           return {
             content: [{ type: "text", text: `prompt_brief failed: ${msg}` }],
+            isError: true,
+          }
+        }
+      },
+    },
+    {
+      toolNameHttp: "prompt_rebrief",
+      group: "search",
+      hookOnly: true,
+      description:
+        "Internal hook channel: returns a fresh advisory course-correction for the user's current ask, with pending review findings surfaced once. Called by the Pi extension's explicit rebrief handler, never by the model. Returns a cheapest-profile refusal on other launches.",
+      inputSchema: {
+        type: "object",
+        required: ["ask", "session_id"],
+        additionalProperties: false,
+        properties: {
+          ask: { type: "string", description: "The user's refined current ask, verbatim." },
+          session_id: { type: "string", description: "Pi session id. Keys the shared findings store." },
+          workspace: { type: "string", description: "Absolute path to ground the rebrief. Defaults to the session workspace header when omitted." },
+        },
+      },
+      async handler(
+        args: Record<string, unknown>,
+        signal?: AbortSignal,
+        ctx?: McpToolCallContext,
+      ): Promise<McpToolResult> {
+        const ask = typeof args.ask === "string" ? args.ask : ""
+        const sessionId = typeof args.session_id === "string" ? args.session_id : ""
+        const workspace = typeof args.workspace === "string" ? args.workspace : ""
+        if (ask.trim().length === 0 || sessionId.trim().length === 0) {
+          return {
+            content: [{ type: "text", text: "prompt_rebrief: arguments.ask and arguments.session_id are required (non-empty strings)" }],
+            isError: true,
+          }
+        }
+        try {
+          const profile = ctx?.profileId ?? "standard"
+          // Server-side gate: the model-facing surface never changes, but only
+          // a cheapest-family launch may spend the rebrief Sol call. Return the
+          // adapter's own refusal text as an ordinary (non-error) text block.
+          if (!isCheapestFamily(profile)) {
+            return { content: [{ type: "text", text: PI_REBRIEF_PROFILE_REFUSAL }] }
+          }
+          const text = await runPiPromptRebrief({
+            ask,
+            sessionId,
+            workspace,
+            profile,
+            searchEnabled: state.searchEnabled === true,
+            bluebirdEnabled: state.bluebirdEnabled === true,
+            signal,
+            inferSol: (system, user, callSignal) =>
+              dispatchModelCall({
+                model: cheapestRewriteModelFor(profile),
+                endpoint: "/v1/responses",
+                instructions: system,
+                userText: user,
+                effort: CHEAPEST_REWRITE_EFFORT,
+                signal: callSignal,
+              }),
+          })
+          return { content: [{ type: "text", text }] }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err)
+          return {
+            content: [{ type: "text", text: `prompt_rebrief failed: ${msg}` }],
             isError: true,
           }
         }

@@ -1,18 +1,18 @@
 import type { PiProfileId } from "./pi-models-settings"
 import {
   PI_PROVIDER_NAME,
-  piAdvisorModel,
   piLeadModel,
   piLeadThinking,
   piOracleEnabled,
-  piOracleToolReachable,
 } from "./pi-models-settings"
 import { isBalancedFamily, isCheapestFamily } from "./profile-family"
 import {
   AIC_STATUSLINE_DISABLE_ENV,
 } from "./aic-statusline-settings"
 import { buildPiAddDirSection } from "./pi-add-dir"
+import { buildPiPasteSection } from "./pi-paste-flat"
 import { buildPiPlanModeSection } from "./pi-plan-mode"
+import { PI_REBRIEF_INPUT_REFUSAL } from "./hook-prompt-brief"
 import {
   PI_STATUS_COMMAND_ENV,
   PI_STATUSLINE_DEBOUNCE_MS,
@@ -584,12 +584,15 @@ export function buildPiExtensionSource(opts: {
    * off and the generated source carries no seam at all.
    */
   foreign?: PiForeignExtensionInput
+  /** Peers group enabled. Default true; false suppresses peer-backed seams. */
+  peers?: boolean
 }): string {
   // Cheapest-only, like the advisor some profiles carry: the brief is the
   // front-end half of the same floor-raising surface `buildPiAppendSystem`
   // writes the consult contract for, and `balanced` is deliberately floor-free
-  // on both counts.
-  const promptBrief = isCheapestFamily(opts.profileId)
+  // on both counts. `peers` is default-ON for existing callers; a launch that
+  // passes it explicitly suppresses every peer-backed seam, including rebrief.
+  const promptBrief = opts.peers !== false && isCheapestFamily(opts.profileId)
   const lines: Array<string> = []
   lines.push(
     `// gh-router-pi extension (${opts.profileId} mode). Generated per launch; do not edit.`,
@@ -669,6 +672,9 @@ export function buildPiExtensionSource(opts: {
     // /add-dir: parity with Claude Code's in-scope directories; always on, and
     // independent of plan mode. It needs no tool change, only a prompt section.
     ...buildPiAddDirSection(),
+    // Flat paste: a pasted block lands on the current line as one line. Always
+    // on, no flag. It rewrites one terminal chunk and touches nothing else.
+    ...buildPiPasteSection(),
     `  // Route compaction summaries to the mode's cheap capable model;`,
     `  // ALWAYS fall back to Pi native (return undefined) on any failure.`,
     `  pi.on("session_before_compact", async (event) => {`,
@@ -680,6 +686,49 @@ export function buildPiExtensionSource(opts: {
     `      return undefined;`,
     `    }`,
     `  });`,
+    ...(promptBrief
+      ? [
+          // On-demand course correction. The server owns the rewrite (the
+          // generated extension has no import surface); this only relays the
+          // inline ask and re-emits the reply as an additive hidden message.
+          // The guard mirrors before_agent_start: child runners must not spend
+          // a rebrief, and a prompt needs a session id to key the store.
+          `  try {`,
+          `    pi.registerCommand("gh-rebrief", {`,
+          `      description: "Course-correct the current ask with a fresh grounded brief",`,
+          `      handler: async (args, ctx) => {`,
+          `        try {`,
+          `          if (process.env.PI_SUBAGENT_CHILD === "1") return;`,
+          `          const ask = String(args || "").trim();`,
+          `          if (!ask) {`,
+          `            try { ctx.ui.notify("Usage: /gh-rebrief <refined ask>", "warning"); } catch {}`,
+          `            return;`,
+          `          }`,
+          `          const sm = ctx && ctx.sessionManager;`,
+          `          const sid = sm && typeof sm.getSessionId === "function" ? sm.getSessionId() : "";`,
+          `          if (typeof sid !== "string" || !sid) return;`,
+          `          const ac = new AbortController();`,
+          `          const timer = setTimeout(() => { try { ac.abort(); } catch {} }, BRIEF_TIMEOUT_MS);`,
+          `          let reply = "";`,
+          `          try {`,
+          `            reply = await callMcp("search", "prompt_rebrief", PI_WORKSPACE ? { ask, session_id: sid, workspace: PI_WORKSPACE } : { ask, session_id: sid }, ac.signal);`,
+          `          } finally { clearTimeout(timer); }`,
+          `          const text = stripNul(String(reply || "")).trim();`,
+          `          const INPUT_REFUSAL = ${JSON.stringify(PI_REBRIEF_INPUT_REFUSAL)};`,
+          `          // Advisory hidden context only: a refusal says no rewrite was`,
+          `          // produced, so never let it steer the model's next turn.`,
+          `          if (!text || text === INPUT_REFUSAL || text.indexOf("Error: ") === 0 || text.indexOf("prompt_rebrief") === 0) return;`,
+          `          // Hidden custom message: additive context, never a replacement`,
+          `          // for the user's turn or the model's own planning.`,
+          `          pi.sendMessage({ customType: "gh-router-rebrief", content: text, display: false }, { triggerTurn: false, deliverAs: "followUp" });`,
+          `        } catch {`,
+          `          return;`,
+          `        }`,
+          `      },`,
+          `    });`,
+          `  } catch {}`,
+        ]
+      : []),
     ...(promptBrief
       ? [
           // The Claude front-end for this is the `UserPromptSubmit` hook
@@ -767,32 +816,18 @@ export function buildPiSkills(opts: {
   const peers = opts.peers !== false
   const skills: Array<PiSkillDoc> = []
   if (peers && piOracleEnabled(opts.profileId)) {
-    // The oracle is reachable two ways, and the skill must name the one this
-    // profile actually has. Copilot profiles carry the stateless MCP persona
-    // (and the same-named subagent for follow-ups); a profile whose peer group
-    // filters the persona out carries only the subagent, so naming the MCP tool
-    // there would send the model after a tool that answers -32601. Every shipped
-    // profile reaches the persona today (including `local`, whose consult runs
-    // on the local tier); the subagent-only wording stays for a profile that
-    // ever narrows the allowlist back.
-    const oracleReachable = piOracleToolReachable(opts.profileId)
-    const oracleBody = oracleReachable
-      ? [
-          "Call `mcp__gh-router-peers__oracle` (load it with `tool_search` if it is",
-          "not in the tool list yet) with the decision, the options considered, and",
-          "the missing-context gaps. The oracle is cold-start: it sees only what you",
-          "pass. Its verdict is advisory — verify with tests and code, never",
-          "substitute votes for verification. (The MCP tool is the one-shot consult;",
-          "the `oracle` subagent is the same role for interactive follow-ups — same",
-          "name, different invocation. Prefer the tool for a single verdict.)",
-        ]
-      : [
-          "Delegate to the `oracle` subagent through the `subagent` tool with the",
-          "decision, the options considered, and the missing-context gaps. The",
-          "oracle is cold-start and tool-less: it sees only what you pass, and it",
-          "cannot read the repository on its own. Its verdict is advisory — verify",
-          "with tests and code, never substitute votes for verification.",
-        ]
+    // One wording: the MCP tool is the only consult surface. The subagent
+    // branch that used to live here existed for the deprecated `oracle` alias,
+    // which is gone — a branch naming a target the roster cannot launch would
+    // answer exactly as helpfully as a -32601.
+    const oracleBody = [
+      "Call `mcp__gh-router-peers__oracle` (load it with `tool_search` if it is",
+      "not in the tool list yet) with the decision, the options considered, and",
+      "the missing-context gaps. The oracle is cold-start and tool-less: it sees",
+      "only what you pass, and it cannot read the repository on its own. There is",
+      "no oracle subagent. Its verdict is advisory — verify with tests and code,",
+      "never substitute votes for verification.",
+    ]
     skills.push({
       dir: "gh-oracle",
       content: [
@@ -827,21 +862,11 @@ export function buildPiSkills(opts: {
     })
   }
   if (opts.swe === true && peers) {
-    // The roster line must not name a consultant this profile has neither a
-    // tool nor an agent file for: balanced and `local` are advisor-free, so
-    // they name the oracle alone. Composing the sentence per case keeps a `, .`
-    // (or a comma before nothing) out of the prose — which is also what a
-    // profile with neither consultant would get.
-    const advisor = piAdvisorModel(opts.profileId)
-    const oracle = piOracleEnabled(opts.profileId)
-    const consults = advisor
-      ? "`oracle`/`advisor` for consults"
-      : oracle
-        ? "`oracle` for consults"
-        : undefined
-    const rosterLine = consults
-      ? `for verification, ${consults} (builtin \`scout\` and`
-      : "for verification. (Builtin `scout` and"
+    // The roster sentence names AGENTS, and neither consultant is one any
+    // more: both are MCP tools now, so this skill lists the roster and the
+    // digest points at the tools. Naming `oracle`/`advisor` here would describe
+    // a `subagent` launch the runtime rejects, and the composed per-profile
+    // variant that used to build that clause is gone with it.
     skills.push({
       dir: "gh-delegate",
       content: [
@@ -854,7 +879,7 @@ export function buildPiSkills(opts: {
         "",
         "You may delegate via the `subagent` tool to this roster only: `Explore`",
         "for discovery, `General-Purpose` for scoped implementation, `reviewer`",
-        rosterLine,
+        "for verification. (Builtin `scout` and",
         "`worker` are disabled in this session; their aliases resolve here.)",
         "Recommended loop: `Explore` to map the code, paste the brief excerpts",
         "into the `General-Purpose` brief to implement, `reviewer` to check,",
@@ -871,23 +896,6 @@ export function buildPiSkills(opts: {
           : "Send finished work to reviewer for assessment.",
       ].join("\n"),
     })
-    if (piAdvisorModel(opts.profileId)) {
-      skills.push({
-        dir: "gh-advisor",
-        content: [
-          "---",
-          "name: gh-advisor",
-          "description: Advisory review of the final plan before presenting it. Use when the lead has a plan ready.",
-          "---",
-          "",
-          "# Advisor review",
-          "",
-          "The lead plans directly (there is no Plan subagent). Review the final plan",
-          "with the `advisor` subagent before presenting it. Advisory only: it never",
-          "executes and never overrides verification.",
-        ].join("\n"),
-      })
-    }
   }
   return skills
 }
@@ -936,17 +944,5 @@ export function buildPiPrompts(opts: {
       ].join("\n"),
     },
   ]
-  if (piAdvisorModel(opts.profileId)) {
-    prompts.push({
-      name: "plan-review",
-      content: [
-        "---",
-        'description: Advisory review of the current plan before presenting',
-        'argument-hint: "[plan]"',
-        "---",
-        "Review the final plan with the advisor subagent (advisory) before presenting it: ${1:-the current plan}.",
-      ].join("\n"),
-    })
-  }
   return prompts
 }

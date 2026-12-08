@@ -82,6 +82,30 @@ export const PI_MCP_SESSION_ID_HEADER = "x-claude-code-session-id"
  */
 export const PI_MCP_EXPOSURE = "deferred"
 
+/**
+ * Pi's MCP default is 60 s per request, too short for a one-shot `max`-effort
+ * consultant dispatch plus up to three transport attempts; 300 s leaves enough
+ * room on consult-carrying entries. Pi resets this timer on progress
+ * notifications from the server. Other groups omit the key and keep Pi's
+ * shorter default.
+ */
+export const PI_MCP_REQUEST_TIMEOUT_SECONDS = 300
+
+/**
+ * Whether a group carries the long-running one-shot `oracle` / `advisor`
+ * consult tools.
+ *
+ * Only `peers` dispatches a consultant: one model call at `max` effort may make
+ * up to three transport attempts, and the 300 s budget exists for that call.
+ * Applying it to other groups would loosen the deadline for tools that should
+ * fail fast, leaving the model waiting five minutes on a call that ought to
+ * have been rejected. This predicate is the single source of truth for which
+ * generated entries carry a `timeout`.
+ */
+export function carriesConsultTools(group: string): boolean {
+  return group === "peers"
+}
+
 export interface PiMcpGroupEntry {
   /** Scoped MCP group name; also the suffix of the server key. */
   group: string
@@ -144,6 +168,9 @@ const GROUP_DESCRIPTIONS: Record<string, string> = {
 const PEERS_ORACLE_SENTENCE =
   "oracle, a stateless expert consultant. Reach for oracle when repository evidence alone cannot settle a self-contained technical trade-off."
 
+const PEERS_ADVISOR_SENTENCE =
+  "advisor, a fresh-context framing consultant. Reach for advisor when trajectory or approach needs counsel rather than a self-contained trade-off."
+
 /** What the artifact tools do, in the same one-line voice. */
 const PEERS_ARTIFACT_SENTENCE =
   "The artifact_* tools open a workspace file in the human review panel and drain the reviewer's comments and actions; reach for them when a human has to look at the result before work continues."
@@ -168,6 +195,7 @@ export function peersGroupDescription(
   if (personas === undefined) return GROUP_DESCRIPTIONS.peers
   const parts: Array<string> = []
   if (personas.has("oracle")) parts.push(PEERS_ORACLE_SENTENCE)
+  if (personas.has("advisor")) parts.push(PEERS_ADVISOR_SENTENCE)
   if (artifactAvailable) parts.push(PEERS_ARTIFACT_SENTENCE)
   return parts.join(" ")
 }
@@ -363,6 +391,9 @@ export async function writePiMcpJson(opts: {
       url: `${opts.serverUrl}/mcp/${group.group}`,
       headers,
       exposure: PI_MCP_EXPOSURE,
+      ...(carriesConsultTools(group.group)
+        ? { timeout: PI_MCP_REQUEST_TIMEOUT_SECONDS }
+        : {}),
       description: group.description,
     }
   }

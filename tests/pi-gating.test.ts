@@ -1,6 +1,11 @@
+import { readFileSync } from "node:fs"
+
 import { describe, expect, test } from "bun:test"
 
+import { PI_REBRIEF_PROFILE_REFUSAL } from "~/lib/hook-prompt-brief"
+import { NON_PERSONA_MCP_TOOLS } from "~/lib/peer-mcp-personas"
 import {
+  profileDescriptor,
   validateBalancedProfilePrerequisites,
   validateCheapestProfilePrerequisites,
 } from "~/lib/launch-profile"
@@ -105,6 +110,50 @@ describe("pi launch advertises only owned surfaces", () => {
   }
 })
 
+describe("MCP one-shot advisor parity", () => {
+  test("prompt_rebrief refuses non-cheapest profiles at the server boundary", async () => {
+    const tool = NON_PERSONA_MCP_TOOLS.find((t) => t.toolNameHttp === "prompt_rebrief")!
+    const args = {
+      ask: "Refactor the widget cache across the store and tests",
+      session_id: `pi-rebrief-gate-${crypto.randomUUID()}`,
+      workspace: process.cwd(),
+    }
+    for (const profileId of ["balanced", "standard", undefined] as const) {
+      const result = await tool.handler(
+        args,
+        undefined,
+        { workspaceSource: "argument", profileId },
+      )
+      expect(result.isError).toBeUndefined()
+      expect(result.content).toEqual([
+        { type: "text", text: PI_REBRIEF_PROFILE_REFUSAL },
+      ])
+    }
+  })
+
+  test("the persona allowlist names advisor exactly where the profile serves one", () => {
+    // `cheaplocal` is included: its Advisor moved onto the local endpoint, so
+    // the allow-list names a consultant the profile genuinely serves. Before
+    // that egress existed the entry would have advertised a Copilot tool with
+    // no Copilot model behind it.
+    for (const profileId of ["cheapest", "cheapest2", "local2", "cheaplocal"] as const) {
+      expect(profileDescriptor(profileId).personaAllowlist?.has("advisor")).toBe(true)
+    }
+    for (const profileId of [
+      "standard",
+      "fast",
+      "cheap",
+      "cheap1m",
+      "balanced",
+      "balanced2",
+      "local",
+      "max",
+    ] as const) {
+      expect(profileDescriptor(profileId).personaAllowlist?.has("advisor")).not.toBe(true)
+    }
+  })
+})
+
 describe("pi --no-peers shrinks the surface", () => {
   test("model ids collapse to the lead", () => {
     expect(piProfileModelIds("cheapest", { peers: false })).toEqual([
@@ -131,6 +180,29 @@ describe("pi --no-peers shrinks the surface", () => {
     expect(ext).not.toContain("OracleParams")
     expect(ext).not.toContain("AdvisorParams")
     expect(ext).not.toContain("pi.registerTool")
+  })
+
+  test("the launch passes peers into the extension; peerless drops the relay and /gh-rebrief", () => {
+    // Pin the launcher's argument rather than just the builder's default: a
+    // future edit that drops `peers: peersEnabled` would otherwise leave
+    // `--no-peers` writing the default-on extension.
+    const launcher = readFileSync(new URL("../src/pi.ts", import.meta.url), "utf8")
+    expect(launcher).toContain("peers: peersEnabled,")
+
+    // Default-on carries both cheapest relay seams; --no-peers suppresses the
+    // generated /gh-rebrief command and the whole hook-only MCP relay surface,
+    // including the first-prompt prompt_brief. Sharing the gate is the launch
+    // contract: a peerless session writes no generated MCP client at all.
+    const full = buildPiExtensionSource({ profileId: "cheapest", peers: true })
+    expect(full).toContain('pi.registerCommand("gh-rebrief"')
+    expect(full).toContain('callMcp("search", "prompt_rebrief"')
+    expect(full).toContain('callMcp("search", "prompt_brief"')
+
+    const peerless = buildPiExtensionSource({ profileId: "cheapest", peers: false })
+    expect(peerless).not.toContain('pi.registerCommand("gh-rebrief"')
+    expect(peerless).not.toContain("prompt_rebrief")
+    expect(peerless).not.toContain("prompt_brief")
+    expect(peerless).not.toContain("callMcp")
   })
 
   test("settings drop pi-subagents but keep the built-in footer extension", () => {
@@ -195,17 +267,21 @@ describe("pi --no-peers shrinks the surface", () => {
 })
 
 describe("pi --swe owns the pipeline surface", () => {
-  test("cheapest gains delegate + advisor skills and all review prompts", () => {
-    const dirs = buildPiSkills({
-      profileId: "cheapest",
-      peers: true,
-      swe: true,
-    }).map((s) => s.dir)
-    expect(dirs).toEqual(["gh-oracle", "gh-delegate", "gh-advisor"])
-    const names = buildPiPrompts({ profileId: "cheapest", swe: true }).map(
-      (p) => p.name,
-    )
-    expect(names).toEqual(["review", "parallel-review", "plan-review"])
+  test("every profile gains the same delegate skill and review prompts", () => {
+    // `gh-advisor` and `/plan-review` existed to point at the deprecated
+    // `advisor` subagent. With the consults on the MCP tools only, the advisor
+    // prose in the digest already covers it and no profile needs a skill or a
+    // prompt of its own — so cheapest and balanced are now identical here.
+    for (const profileId of ["cheapest", "cheapest2", "balanced", "balanced2", "local2"] as const) {
+      const dirs = buildPiSkills({
+        profileId,
+        peers: true,
+        swe: true,
+      }).map((s) => s.dir)
+      expect(dirs).toEqual(["gh-oracle", "gh-delegate"])
+      const names = buildPiPrompts({ profileId, swe: true }).map((p) => p.name)
+      expect(names).toEqual(["review", "parallel-review"])
+    }
   })
 
   test("balanced gains delegate but stays advisor-free", () => {
@@ -249,18 +325,17 @@ describe("pi local profiles carry the consultants they can reach locally", () =>
     expect(local2[0].content).toContain("mcp__gh-router-peers__oracle")
   })
 
-  test("--swe names the consultant both local profiles actually have", () => {
-    const local = buildPiSkills({ profileId: "local", swe: true })
-    expect(local.map((s) => s.dir)).toEqual(["gh-oracle", "gh-delegate"])
-    const localDelegate = local.find((s) => s.dir === "gh-delegate")
-    expect(localDelegate?.content).toContain("`oracle` for consults")
-    // No Advisor on `local`: the roster sentence must not promise one.
-    expect(localDelegate?.content).not.toContain("`advisor`")
-
-    const local2 = buildPiSkills({ profileId: "local2", swe: true })
-    expect(local2.map((s) => s.dir)).toEqual(["gh-oracle", "gh-delegate", "gh-advisor"])
-    const local2Delegate = local2.find((s) => s.dir === "gh-delegate")
-    expect(local2Delegate?.content).toContain("`oracle`/`advisor` for consults")
+  test("--swe names no consultant on either local profile", () => {
+    // Both consults are MCP tools, not roster agents, so the delegate skill
+    // describes the roster alone. It used to compose a per-profile consultant
+    // sentence for the alias that no longer exists.
+    for (const profileId of ["local", "local2"] as const) {
+      const skills = buildPiSkills({ profileId, swe: true })
+      expect(skills.map((s) => s.dir)).toEqual(["gh-oracle", "gh-delegate"])
+      const delegate = skills.find((s) => s.dir === "gh-delegate")
+      expect(delegate?.content).not.toContain("oracle")
+      expect(delegate?.content).not.toContain("advisor")
+    }
   })
 })
 

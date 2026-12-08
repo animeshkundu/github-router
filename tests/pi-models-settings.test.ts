@@ -17,6 +17,7 @@ import {
   PI_HELPERS_WEB_ACCESS,
   PI_IMAGE_RESIZE_MAX_BYTES,
   piAdvisorModel,
+  piAdvisorToolReachable,
   piApiForEndpoints,
   piImageResizeFor,
   piLeadModel,
@@ -34,6 +35,7 @@ import {
   PI_LOCAL_THINKING_BUDGETS,
   PI_PROFILE_CONTEXT_TOKENS,
 } from "~/lib/pi-models-settings"
+import { FRESH_CONSULT_CONTRACT } from "~/lib/claude-md-injection"
 import { LOCAL_PROFILE_LEAD_CONTEXT_TOKENS } from "~/lib/local-profile-contract"
 import { EFFORT_ORDER } from "~/lib/reasoning-effort"
 import { piTierThresholdFor } from "~/lib/pi-tier-windows"
@@ -61,11 +63,17 @@ describe("pi cheapest profile", () => {
     expect(names).toEqual(["Explore", "General-Purpose", "reviewer"])
   })
 
-  test("agent files include advisor", () => {
+  test("agent files are the native roster only, never a consultant", () => {
+    // The consults are MCP tools now. An `agents/advisor.md` or
+    // `agents/oracle.md` here would reintroduce a tool-less subagent next to a
+    // tool that already does the same job, and shadow the bundled oracle on a
+    // model of its own choosing.
     const files = buildPiAgentFiles("cheapest")
-    const keys = Object.keys(files)
-    expect(keys.some((k) => k.includes("advisor"))).toBe(true)
-    expect(keys.some((k) => k.includes("oracle"))).toBe(true)
+    expect(Object.keys(files).sort()).toEqual([
+      "agents/explore.md",
+      "agents/general-purpose.md",
+      "agents/reviewer.md",
+    ])
     // Every agent pins the gh-router provider and a thinking level.
     for (const content of Object.values(files)) {
       expect(content).toContain("model: gh-router/")
@@ -101,6 +109,42 @@ describe("pi balanced profile", () => {
     expect(buildPiAppendSystem("balanced")).toContain("no advisor")
     const ext = buildPiExtensionSource({ profileId: "balanced" })
     expect(ext).not.toContain("advisor")
+  })
+
+  test("MCP advisor prose follows the persona allowlist, not just the role", () => {
+    for (const profileId of ["cheapest", "cheapest2", "local2"] as const) {
+      expect(piAdvisorModel(profileId)).toBeDefined()
+      expect(piAdvisorToolReachable(profileId)).toBe(true)
+      const files = buildPiAgentFiles(profileId)
+      expect(files["agents/reviewer.md"]).toContain("mcp__gh-router-peers__advisor")
+      const digest = buildPiAppendSystem(profileId)
+      expect(digest).toContain("mcp__gh-router-peers__advisor")
+      // The full consult policy still rides the digest on every
+      // advisor-bearing profile, not a pointer to a file Pi never writes.
+      expect(digest).toContain(FRESH_CONSULT_CONTRACT.trimEnd())
+    }
+    for (const profileId of ["balanced", "balanced2", "local"] as const) {
+      expect(piAdvisorToolReachable(profileId)).toBe(false)
+      const files = buildPiAgentFiles(profileId)
+      for (const content of Object.values(files)) {
+        expect(content).not.toContain("mcp__gh-router-peers__advisor")
+      }
+      expect(buildPiAppendSystem(profileId)).not.toContain("mcp__gh-router-peers__advisor")
+    }
+  })
+
+  test("a profile with no advisor role never advertises one", () => {
+    // `cheaplocal` is deliberately absent from Pi's profile union: `pi.ts`
+    // refuses that launch, so the Advisor it now serves over local egress is a
+    // Claude-path fact (asserted in the MCP route suite and the launch-profile
+    // suite, not here). This keeps the Pi-side contract honest: every profile
+    // Pi can actually launch either names the MCP advisor or says there is
+    // none.
+    expect(buildPiAppendSystem("balanced")).toContain("There is no advisor")
+    expect(buildPiAppendSystem("local")).toContain("There is no advisor")
+    for (const profileId of ["balanced", "balanced2", "local"] as const) {
+      expect(piAdvisorModel(profileId)).toBeUndefined()
+    }
   })
 
   test("reviewer may delegate Explore", () => {
@@ -384,34 +428,12 @@ describe("pi models.json local profiles", () => {
     expect(piOracleThinking("local2")).toBe("high")
   })
 
-  test("local's oracle is one-shot and runs on the local tier", () => {
-    // `piOracleEnabled` no longer gates `local` out; what keeps the role honest
-    // is the model pin below plus the empty tool list, which is what makes the
-    // consult a single cold-start call on every transport.
-    const derived = buildPiAgentFiles("local")
-    expect(derived["agents/oracle.md"]).toContain("model: gh-router/opus")
-    expect(derived["agents/oracle.md"]).toContain('tools: ""')
-    // The nesting grant names the agent the roster actually has.
-    expect(derived["agents/general-purpose.md"]).toContain("allowedAgents: reviewer, oracle")
-    // No disable override: our file shadows the builtin, and the shadowed role
-    // is exactly the one we want.
-    const settings = buildPiSettingsJson({
-      profileId: "local",
-      searchEnabled: false,
-      browseEnabled: false,
-    }) as { subagents?: { agentOverrides?: Record<string, { disabled?: boolean }> } }
-    expect(settings.subagents?.agentOverrides?.["oracle"]).toBeUndefined()
-
-    // `local2` differs only in the model behind the same tool-less role.
-    const local2 = buildPiAgentFiles("local2")
-    expect(local2["agents/oracle.md"]).toContain("model: gh-router/gpt-6.2-sol")
-    expect(local2["agents/oracle.md"]).toContain('tools: ""')
-  })
-
-  test("every profile's oracle is tool-less", () => {
-    // The oracle contract is one shot with no tools (the MCP persona already
-    // is). A Pi oracle that could read the repo would answer questions it was
-    // not given and cost a turn per call.
+  test("no profile publishes an oracle agent, and the bundled one is disabled", () => {
+    // The Oracle is the MCP tool. A Pi agent file used to shadow the bundled
+    // `oracle`; with that file gone the shadow is gone too, so the bundled
+    // agent — `read, grep, find, ls, bash`, `defaultContext: fork`, and
+    // `aliases: advisor` — would come back and reclaim the slot. The override
+    // is what keeps the consult tool-less and cold-start on every transport.
     for (const profileId of [
       "cheapest",
       "cheapest2",
@@ -421,11 +443,58 @@ describe("pi models.json local profiles", () => {
       "local2",
     ] as const) {
       const files = buildPiAgentFiles(profileId)
-      const oracle = files["agents/oracle.md"]
-      expect(oracle).toBeDefined()
-      expect(oracle).toContain('tools: ""')
-      expect(oracle).not.toContain("tools: read")
+      expect(files["agents/oracle.md"]).toBeUndefined()
+      expect(files["agents/advisor.md"]).toBeUndefined()
+      // The only nesting edge left names a real roster agent. The body may
+      // still name the MCP tool — that is a tool, not a roster target.
+      expect(files["agents/general-purpose.md"]).toContain("allowedAgents: reviewer")
+      expect(files["agents/general-purpose.md"]).not.toContain("allowedAgents: reviewer, oracle")
+      const settings = buildPiSettingsJson({
+        profileId,
+        searchEnabled: false,
+        browseEnabled: false,
+      }) as { subagents?: { agentOverrides?: Record<string, { disabled?: boolean }> } }
+      expect(settings.subagents?.agentOverrides?.["oracle"]).toEqual({ disabled: true })
+      // `pi-subagents` resolves an alias through the SAME effective list the
+      // override removes the agent from, so disabling `oracle` also takes its
+      // `aliases: advisor` with it. Naming the alias was the other way back in.
+      expect(settings.subagents?.agentOverrides?.["advisor"]).toBeUndefined()
     }
+  })
+
+  test("generated guidance names the MCP consults and no subagent alias", () => {
+    for (const profileId of ["cheapest", "cheapest2"] as const) {
+      const files = buildPiAgentFiles(profileId)
+      const reviewer = files["agents/reviewer.md"]!
+      // The reviewer is a leaf with a prompt-level call budget. It used to
+      // carry a nesting grant naming the `advisor` alias; that target is gone.
+      expect(reviewer).not.toContain("allowedAgents")
+      expect(reviewer).toContain("mcp__gh-router-peers__advisor")
+      expect(reviewer).toContain("at most 5 advisor calls")
+      const digest = buildPiAppendSystem(profileId)
+      expect(digest).toContain("mcp__gh-router-peers__oracle")
+      expect(digest).toContain("mcp__gh-router-peers__advisor")
+      // One sentence states the whole surface, so no prose can drift into
+      // advertising an alias that no longer exists.
+      expect(digest).toContain("there are no advisor or oracle subagents")
+      expect(digest).not.toContain("deprecated alias")
+      // Fresh context and cost/verification framing survive the transport switch.
+      expect(digest).toContain("Consulting `advisor` and `oracle`")
+      expect(digest).toContain("make the brief self-contained")
+      expect(digest).toContain("each costs real time and money")
+      expect(digest).toContain("Verify, don't vote")
+    }
+    // The skills and prompts carry the consults too, and neither names an alias.
+    const skills = buildPiSkills({ profileId: "cheapest", peers: true, swe: true })
+    const oracleSkill = skills.find((s) => s.dir === "gh-oracle")!
+    expect(oracleSkill.content).toContain("mcp__gh-router-peers__oracle")
+    expect(oracleSkill.content).toContain("no oracle subagent")
+    expect(oracleSkill.content).not.toContain("deprecated alias")
+    // Only the two review prompts exist; `/plan-review` went with the alias.
+    expect(buildPiPrompts({ profileId: "cheapest", swe: true }).map((p) => p.name)).toEqual([
+      "review",
+      "parallel-review",
+    ])
   })
 })
 
@@ -1194,9 +1263,10 @@ describe("pi extension source", () => {
     }
   })
 
-  test("the only MCP call left is the cheapest-family prompt brief", () => {
+  test("the only MCP calls left are the cheapest-family prompt brief and rebrief", () => {
     const cheapest = buildPiExtensionSource({ profileId: "cheapest" })
     expect(cheapest).toContain('callMcp("search", "prompt_brief"')
+    expect(cheapest).toContain('callMcp("search", "prompt_rebrief"')
     // The brief is workspace-scoped: it reads the repository to ground the
     // note, so the relay passes the workspace in the arguments and on the
     // session header both.
@@ -1206,6 +1276,10 @@ describe("pi extension source", () => {
     // NUL bytes are stripped before crossing the MCP boundary so strict
     // downstream JSON consumers never see a literal U+0000.
     expect(cheapest).toContain("stripNul")
+    const peerless = buildPiExtensionSource({ profileId: "cheapest", peers: false })
+    expect(peerless).not.toContain("prompt_brief")
+    expect(peerless).not.toContain("prompt_rebrief")
+    expect(peerless).not.toContain("callMcp")
     expect(buildPiExtensionSource({ profileId: "balanced" })).not.toContain("callMcp")
   })
 })
@@ -1239,20 +1313,16 @@ describe("pi derived -2 profiles", () => {
     for (const id of piProfileModelIds("cheapest2")) expect(id).not.toContain("[1m]")
   })
 
-  test("cheapest2 agent files differ only in the Sol id and the advisor effort", () => {
+  test("cheapest2 agent files are byte-identical to cheapest's", () => {
+    // The two profiles now differ only in the consultant slots and the Sol
+    // effort those carry — and consultants are MCP tools, not agent files — so
+    // the published roster is the same three files with the same contents.
     const base = buildPiAgentFiles("cheapest")
     const derived = buildPiAgentFiles("cheapest2")
-    expect(Object.keys(derived)).toEqual(Object.keys(base))
+    expect(Object.keys(derived).sort()).toEqual(Object.keys(base).sort())
     for (const key of Object.keys(base)) {
-      const expected =
-        key === "agents/advisor.md"
-          ? plain(base[key]).replace("thinking: medium", "thinking: high")
-          : plain(base[key])
-      expect(derived[key]).toBe(expected)
+      expect(derived[key]).toBe(plain(base[key]))
     }
-    // The advisor is the surface that carries the raised effort.
-    expect(derived["agents/advisor.md"]).toContain("model: gh-router/gpt-6.2-sol")
-    expect(derived["agents/advisor.md"]).toContain("thinking: high")
   })
 
   test("cheapest2 prompt/prose surfaces differ only by the contracted identity", () => {
@@ -1289,12 +1359,17 @@ describe("pi derived -2 profiles", () => {
     for (const id of piProfileModelIds("balanced2")) expect(id).not.toContain("[1m]")
   })
 
-  test("balanced2 agent files keep every non-model line identical", () => {
+  test("balanced2 agent files keep every non-oracle line identical", () => {
+    // The Oracle is an MCP tool now, so the only agent-file divergence left is
+    // the 6.2 reviewer slot. Nothing else in the roster moves.
     const base = buildPiAgentFiles("balanced")
     const derived = buildPiAgentFiles("balanced2")
-    expect(Object.keys(derived)).toEqual(Object.keys(base))
-    for (const key of Object.keys(base)) expect(derived[key]).toBe(plain(base[key]))
-    expect(derived["agents/oracle.md"]).toContain("model: gh-router/grok-4.7")
+    expect(Object.keys(derived).sort()).toEqual(Object.keys(base).sort())
+    for (const key of Object.keys(base)) {
+      if (key === "agents/reviewer.md") continue
+      expect(derived[key]).toBe(plain(base[key]))
+    }
+    expect(derived["agents/oracle.md"]).toBeUndefined()
     expect(derived["agents/reviewer.md"]).toContain("model: gh-router/gpt-6.2-sol")
   })
 

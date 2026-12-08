@@ -169,6 +169,28 @@ export function consultIsLocalTransport(
 }
 
 /**
+ * Whether a consult brief on this profile passes through the deterministic
+ * language gate (`./consult-brief-filter`).
+ *
+ * The membership is "the profiles whose consultants are the local ones": the
+ * whole local family (`local`, `local2`) plus `cheaplocal`, which is the one
+ * cheapest sibling whose Advisor and Oracle leave Copilot. Written as the two
+ * facts that actually decide it — local family, or a local consult transport —
+ * rather than as a list of three ids, so a future local-consult member joins by
+ * declaring its transport and a future Copilot member is excluded the same way.
+ *
+ * `cheapest`/`cheapest2` are deliberately NOT members: their consults are
+ * billed Copilot calls over `/responses`, where a stray CJK character is a
+ * prompt-quality problem rather than a signal that the brief was assembled
+ * from the wrong material.
+ */
+export function consultBriefGateApplies(
+  profileId: string | null | undefined,
+): boolean {
+  return isLocalFamily(profileId) || consultIsLocalTransport(profileId)
+}
+
+/**
  * The `local2` contract including its Advisor block.
  *
  * A dedicated accessor rather than a widening of `localContractFor`: the base
