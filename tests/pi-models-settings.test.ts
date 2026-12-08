@@ -106,53 +106,39 @@ describe("pi balanced profile", () => {
   })
 
   test("MCP advisor prose follows the persona allowlist, not just the role", () => {
-    const cheaplocal = "cheaplocal" as never
-    expect(piAdvisorModel(cheaplocal)).toBeDefined()
-    expect(piAdvisorToolReachable(cheaplocal)).toBe(false)
-    expect(buildPiAgentFiles(cheaplocal)["agents/advisor.md"]).toContain(
-      "subagent-only advisor",
-    )
-    expect(buildPiAgentFiles(cheaplocal)["agents/reviewer.md"]).toContain(
-      "advisor subagent",
-    )
-    expect(buildPiAgentFiles(cheaplocal)["agents/reviewer.md"]).not.toContain(
-      "mcp__gh-router-peers__advisor",
-    )
-    expect(buildPiAppendSystem(cheaplocal)).not.toContain(
-      "mcp__gh-router-peers__advisor",
-    )
+    for (const profileId of ["cheapest", "cheapest2", "local2"] as const) {
+      expect(piAdvisorModel(profileId)).toBeDefined()
+      expect(piAdvisorToolReachable(profileId)).toBe(true)
+      const files = buildPiAgentFiles(profileId)
+      expect(files["agents/reviewer.md"]).toContain("mcp__gh-router-peers__advisor")
+      const digest = buildPiAppendSystem(profileId)
+      expect(digest).toContain("mcp__gh-router-peers__advisor")
+      // The full consult policy still rides the digest on every
+      // advisor-bearing profile, not a pointer to a file Pi never writes.
+      expect(digest).toContain(FRESH_CONSULT_CONTRACT.trimEnd())
+    }
     for (const profileId of ["balanced", "balanced2", "local"] as const) {
+      expect(piAdvisorToolReachable(profileId)).toBe(false)
       const files = buildPiAgentFiles(profileId)
       for (const content of Object.values(files)) {
         expect(content).not.toContain("mcp__gh-router-peers__advisor")
       }
       expect(buildPiAppendSystem(profileId)).not.toContain("mcp__gh-router-peers__advisor")
     }
-    for (const profileId of ["cheapest", "cheapest2", "local2"] as const) {
-      const files = buildPiAgentFiles(profileId)
-      expect(files["agents/reviewer.md"]).toContain("mcp__gh-router-peers__advisor")
-      expect(buildPiAppendSystem(profileId)).toContain("mcp__gh-router-peers__advisor")
-    }
   })
 
-  test("cheaplocal digest keeps the consult contract without naming the absent MCP advisor", () => {
-    const cheaplocal = "cheaplocal" as never
-    expect(piAdvisorModel(cheaplocal)).toBeDefined()
-    expect(piAdvisorToolReachable(cheaplocal)).toBe(false)
-    const digest = buildPiAppendSystem(cheaplocal)
-    // The pointer is gated by TOOL reachability, not just the role: advertising
-    // the MCP advisor here would send the lead to a -32601 tool.
-    expect(digest).not.toContain("mcp__gh-router-peers__advisor")
-    // The role does exist, so "no advisor" would be as false as the tool name.
-    expect(digest).not.toContain("There is no advisor")
-    expect(digest).toContain("advisor subagent for a single consult")
-    expect(digest).toContain("peers MCP advisor tool is not available")
-    // The full FRESH policy survives the transport switch unchanged.
-    expect(digest).toContain(FRESH_CONSULT_CONTRACT.trimEnd())
-    expect(digest).toContain("make the brief self-contained")
-    // Profiles with no advisor role still say so truthfully.
+  test("a profile with no advisor role never advertises one", () => {
+    // `cheaplocal` is deliberately absent from Pi's profile union: `pi.ts`
+    // refuses that launch, so the Advisor it now serves over local egress is a
+    // Claude-path fact (asserted in the MCP route suite and the launch-profile
+    // suite, not here). This keeps the Pi-side contract honest: every profile
+    // Pi can actually launch either names the MCP advisor or says there is
+    // none.
     expect(buildPiAppendSystem("balanced")).toContain("There is no advisor")
-    expect(buildPiAppendSystem("balanced")).not.toContain("advisor subagent")
+    expect(buildPiAppendSystem("local")).toContain("There is no advisor")
+    for (const profileId of ["balanced", "balanced2", "local"] as const) {
+      expect(piAdvisorModel(profileId)).toBeUndefined()
+    }
   })
 
   test("reviewer may delegate Explore", () => {

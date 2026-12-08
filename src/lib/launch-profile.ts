@@ -222,11 +222,18 @@ export const CHEAPEST2_PROFILE: LaunchProfileDescriptor = Object.freeze({
  * cheapest one unchanged: the lead and natives are still Copilot calls, and the
  * `workers` group works as it does on `cheapest` (subject to the profile's
  * Copilot family ceiling, enforced at egress).
+ *
+ * Both peer personas are allowed. The allow-list is what makes a persona
+ * reachable, NOT what makes it work: `advisorAvailability` gates on the
+ * transport, so on this profile the Advisor resolves to the local endpoint
+ * exactly as the Oracle does. Listing only `oracle` here when the Advisor is
+ * served by the same endpoint would mean the profile shipped a consultant it
+ * refused to name.
  */
 export const CHEAPLOCAL_PROFILE: LaunchProfileDescriptor = Object.freeze({
   id: "cheaplocal",
   nativeRoster: new Set(cheapestContractFor("cheaplocal").nativeAgentNames),
-  personaAllowlist: new Set(["oracle"]),
+  personaAllowlist: new Set(["oracle", "advisor"]),
   allowedGroups: new Set(["peers", "search", "workers", "browser", "ado", "kusto", "cloudagent", "workiq"]),
   hasCoordinator: false,
 })

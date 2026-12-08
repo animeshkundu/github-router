@@ -131,8 +131,12 @@ describe("MCP one-shot advisor parity", () => {
     }
   })
 
-  test("the persona allowlist names advisor exactly where Pi has an advisor model", () => {
-    for (const profileId of ["cheapest", "cheapest2", "local2"] as const) {
+  test("the persona allowlist names advisor exactly where the profile serves one", () => {
+    // `cheaplocal` is included: its Advisor moved onto the local endpoint, so
+    // the allow-list names a consultant the profile genuinely serves. Before
+    // that egress existed the entry would have advertised a Copilot tool with
+    // no Copilot model behind it.
+    for (const profileId of ["cheapest", "cheapest2", "local2", "cheaplocal"] as const) {
       expect(profileDescriptor(profileId).personaAllowlist?.has("advisor")).toBe(true)
     }
     for (const profileId of [
@@ -140,7 +144,6 @@ describe("MCP one-shot advisor parity", () => {
       "fast",
       "cheap",
       "cheap1m",
-      "cheaplocal",
       "balanced",
       "balanced2",
       "local",

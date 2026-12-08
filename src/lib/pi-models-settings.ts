@@ -329,8 +329,14 @@ export function piOracleThinking(profileId: PiProfileId): string | undefined {
 /**
  * Advisor row. Cheapest-family launches carry one; `balanced` is advisor-free
  * by design and `local` mirrors that (no Advisor). `local2` is the one local
- * profile with an Advisor, and it is Copilot-served (`gpt-6.2-sol`) — the
- * Advisor always runs on a real Copilot model, never on the local endpoint.
+ * profile with an Advisor, and it is Copilot-served (`gpt-6.2-sol`).
+ *
+ * `cheaplocal` never reaches this function: `pi.ts` refuses that launch
+ * outright (`Pi's model settings bind one provider per profile`), so the
+ * Advisor it serves over local egress has no Pi row. The contract call below
+ * would answer for it if Pi ever supported the profile, which is the one thing
+ * to revisit then — the transport branch, not this signature, is what would
+ * need to change.
  */
 export function piAdvisorModel(
   profileId: PiProfileId,
