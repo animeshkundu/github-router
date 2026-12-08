@@ -862,11 +862,11 @@ export function buildPiSkills(opts: {
     })
   }
   if (opts.swe === true && peers) {
-    // The roster line names agents, and neither consultant is one any more:
-    // both are MCP tools now, so the delegate skill points at the roster and
-    // the digest points at the tools. Naming `oracle`/`advisor` here would
-    // describe a `subagent` launch the runtime rejects.
-    const rosterLine = "for verification. (Builtin `scout` and"
+    // The roster sentence names AGENTS, and neither consultant is one any
+    // more: both are MCP tools now, so this skill lists the roster and the
+    // digest points at the tools. Naming `oracle`/`advisor` here would describe
+    // a `subagent` launch the runtime rejects, and the composed per-profile
+    // variant that used to build that clause is gone with it.
     skills.push({
       dir: "gh-delegate",
       content: [
@@ -879,7 +879,7 @@ export function buildPiSkills(opts: {
         "",
         "You may delegate via the `subagent` tool to this roster only: `Explore`",
         "for discovery, `General-Purpose` for scoped implementation, `reviewer`",
-        rosterLine,
+        "for verification. (Builtin `scout` and",
         "`worker` are disabled in this session; their aliases resolve here.)",
         "Recommended loop: `Explore` to map the code, paste the brief excerpts",
         "into the `General-Purpose` brief to implement, `reviewer` to check,",

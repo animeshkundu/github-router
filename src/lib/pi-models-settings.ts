@@ -303,13 +303,15 @@ export function piOracleEnabled(_profileId: PiProfileId): boolean {
 }
 
 /**
- * Which model answers the `oracle` subagent.
+ * Which model answers the Oracle.
  *
- * Always a real id: a Copilot slug on every profile whose consult is billed,
- * and the local lead tier (`opus`) on `local`, whose consult goes to the local
- * endpoint like the rest of its turns. The transport is not this function's
- * business — `piContractFor(profileId).consultTransport` is — so a caller that
- * needs to know where the consult runs must ask the contract.
+ * The Oracle is the `mcp__gh-router-peers__oracle` MCP tool; this is the model
+ * that tool dispatches, rendered into the mirror's `models.json` so the row has
+ * a live id to resolve. Always a real id: a Copilot slug on every profile whose
+ * consult is billed, and the local lead tier (`opus`) on `local`, whose consult
+ * goes to the local endpoint like the rest of its turns. The transport is not
+ * this function's business — `piContractFor(profileId).consultTransport` is —
+ * so a caller that needs to know where the consult runs must ask the contract.
  */
 export function piOracleModel(profileId: PiProfileId): string | undefined {
   return piOracleEnabled(profileId)
@@ -1571,15 +1573,11 @@ function roleDescription(
   if (isBalancedFamily(profileId)) {
     return "Behavior-changing review only: assess a change, narrow scope with search first, delegate targeted discovery to Explore rather than sweeping the repo."
   }
-  // Cheapest family: the advertised description has to match the grant, or
-  // the lead reads a leaf into a roster that has an advisor edge behind it.
-  if (piAdvisorModel(profileId) === undefined) {
-    return "Code review and assessment, including reproducing and root-causing a failure."
-  }
-  // The advertised description has to match the surface. Every advisor-bearing
-  // Pi profile reaches the MCP tool and the alias is gone, so the description
-  // names the tool and no roster target. The fallback keeps a profile whose
-  // allow-list withheld the tool honest instead of pointing at a -32601.
+  // The advertised description has to match the surface. It names the MCP
+  // tool, never a roster target: the alias this used to point at is gone, and
+  // an advertised agent a profile cannot launch is a wasted turn for whoever
+  // follows it. The same reasoning covers a profile whose allow-list withheld
+  // the tool, so that case says nothing about a consult at all.
   return piAdvisorToolReachable(profileId)
     ? "Code review and assessment, including reproducing and root-causing a failure. May call mcp__gh-router-peers__advisor on uncertainty it cannot settle by evidence."
     : "Code review and assessment, including reproducing and root-causing a failure."
@@ -1645,11 +1643,11 @@ export function buildPiAgentFiles(
   profileId: PiProfileId,
 ): Record<string, string> {
   const files: Record<string, string> = {}
-  // The consultant this profile carries (absent on `balanced`/`local`). Read
-  // once here: it gates both the reviewer's protege edge and the prose that
-  // names it, and every surface must agree on whether the role exists.
-  const advisor = piAdvisorModel(profileId)
-  const advisorTool = advisor !== undefined && piAdvisorToolReachable(profileId)
+  // Whether this profile can reach the advisor MCP tool. Read once here so the
+  // reviewer's prose and the reviewer's grants cannot disagree with the digest
+  // about whether a consult exists. There is no advisor AGENT to gate any more:
+  // the role is a tool call, so nothing in this function depends on a model id.
+  const advisorTool = piAdvisorModel(profileId) !== undefined && piAdvisorToolReachable(profileId)
   // Same predicate as the digest's `gatheringSteer`: the four profiles whose
   // leads gather for themselves, plus the subagents that gather for them.
   const gatheringSteer = isCheapestFamily(profileId) || isLocalFamily(profileId)
@@ -1659,8 +1657,10 @@ export function buildPiAgentFiles(
     // `watchdog_diff` (diff-anchored review) is provided by the
     // pi-subagents runtime, like the delegation primitives — no extra
     // package needed. The reviewer lists `subagent` exactly when it holds a
-    // nesting grant: balanced (→ Explore) or an Advisor-bearing profile
-    // (→ `advisor`). The grant is inert without the tool.
+    // nesting grant, and after this change only balanced's reviewer does
+    // (→ Explore): the advisor edge the cheapest family used to grant here is
+    // gone, because a consult is an MCP tool call that needs no grant. The
+    // grant is inert without the tool, so the two are set together below.
     //
     // Bare comma form (no brackets), matching every pi-subagents
     // builtin file. `contact_supervisor` is listed ONLY on the writer, by
@@ -1976,10 +1976,12 @@ export function buildPiAppendSystem(
   opts: { peers?: boolean; codeTool?: boolean; semanticReady?: boolean; bridge?: boolean } = {},
 ): string {
   const peers = opts.peers !== false;
-  // The ROLE and the TOOL are independent: `cheaplocal` carries an advisor
-  // subagent but its persona allowlist withholds the MCP advisor tool. Keeping
-  // them separate lets the digest preserve the role's consult contract without
-  // pointing the lead at a tool this launch cannot call.
+  // The ROLE and the TOOL are independent, and on a Pi launch they are always
+  // the same thing: `advisor` is the contract's advisor slot, `advisorTool` is
+  // whether the MCP tool is callable. They can disagree because the persona
+  // allow-list is per profile, and a digest that promised a role it cannot
+  // reach would send the lead after a -32601. A Pi launch where the role exists
+  // but the tool does not therefore names no advisor at all.
   const advisor = peers ? piAdvisorModel(profileId) : undefined;
   const advisorTool = advisor !== undefined && piAdvisorToolReachable(profileId);
   // Gathering guidance is for the leads that gather. Balanced/balanced2 send

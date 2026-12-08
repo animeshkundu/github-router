@@ -132,20 +132,20 @@ also the ones that load the parent's ambient extensions (Pi core tools
 stopped treating core tools as missing extension tools. Foreground is now a
 per-call choice: pass `async: false` when the parent must block on this launch,
 or set `subagents.asyncByDefault: false` host-wide. Installed `pi-subagents`
-0.90.0 removed the old `max_turns` frontmatter knob; the same-named consult
-aliases are bounded by the session only, not by a turn budget, so the MCP
-tools remain the only guaranteed one-shot path. `contact_supervisor`
+0.90.0 removed the old `max_turns` frontmatter knob, which is one more reason
+the consults are MCP tools: a tool call is one dispatch by construction, while
+a subagent would be bounded by the session and not by a turn budget.
+`contact_supervisor`
 appears only on `General-Purpose` (blocked-writer escalation) by contract —
 leaves deliberately never page the supervisor, even though core slots would
 let them.
-`General-Purpose` may nest `reviewer`/`oracle` (`local` grants `oracle`
-only — it has no Advisor), balanced `reviewer` may nest
-`Explore`, and an Advisor-bearing `reviewer` (`cheapest`/`cheapest2`/`local2`)
-may nest `advisor` under the same capped-round protege grant the Claude path
-uses (at most 5 advisor rounds per review; ceiling raised to 3 via
-`PI_SUBAGENT_MAX_DEPTH`). Handoff is
-inline prose in the delegating brief — no `context.md`/`progress.md` file
-bindings, so runs write nothing into the repo. `--swe` without `--peers`
+Exactly two nesting edges exist, and neither names a consultant:
+`General-Purpose` may nest `reviewer`, and balanced's `reviewer` may nest
+`Explore`. The advisor edge the cheapest family used to grant is gone with the
+alias — a consult is an MCP tool call, which needs no grant. `PI_SUBAGENT_MAX_DEPTH`
+still allows 3 so the depth is not the limit; nothing currently uses it.
+Handoff is inline prose in the delegating brief — no `context.md`/`progress.md`
+file bindings, so runs write nothing into the repo. `--swe` without `--peers`
 emits no skills or prompts (no agents behind them). `/parallel-review`
 intentionally shadows the packaged prompt of the same name.
 
@@ -976,8 +976,10 @@ roster, and a second registry in every child would fight the parent's names.
 
 Three namespaces, three different failure modes, one deterministic rule per
 namespace. This is not a hypothetical: the router's own roster publishes
-`Explore`, `reviewer`, `oracle`, `gh-oracle`, `/review`, and so on, and a
-project that has been using Claude Code will have files with those names.
+`Explore`, `reviewer`, `gh-oracle`, `/review`, and so on — and `oracle` is
+still a reserved name, because the bundled `pi-subagents` agent owns it even
+though this launch disables it — and a project that has been using Claude Code
+will have files with those names.
 
 | Namespace | Router/builtin owns the name | Name already held by your own artifact | Same name, two scopes |
 |---|---|---|---|
