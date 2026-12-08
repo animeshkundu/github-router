@@ -82,6 +82,13 @@ export const PI_MCP_SESSION_ID_HEADER = "x-claude-code-session-id"
  */
 export const PI_MCP_EXPOSURE = "deferred"
 
+/**
+ * Pi's MCP default is 60 s per request, too short for a `max`-effort local
+ * consult plus up to three transport attempts; 300 s leaves enough room.
+ * Pi resets this timer on progress notifications from the server.
+ */
+export const PI_MCP_REQUEST_TIMEOUT_SECONDS = 300
+
 export interface PiMcpGroupEntry {
   /** Scoped MCP group name; also the suffix of the server key. */
   group: string
@@ -367,6 +374,7 @@ export async function writePiMcpJson(opts: {
       url: `${opts.serverUrl}/mcp/${group.group}`,
       headers,
       exposure: PI_MCP_EXPOSURE,
+      timeout: PI_MCP_REQUEST_TIMEOUT_SECONDS,
       description: group.description,
     }
   }

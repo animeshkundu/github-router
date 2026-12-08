@@ -7,6 +7,7 @@ import { buildPiExtensionSource, buildPiSkills } from "~/lib/pi-extension"
 import { buildPiSettingsJson, PI_HELPERS_WEB_ACCESS } from "~/lib/pi-models-settings"
 import {
   PI_MCP_NONCE_PLACEHOLDER,
+  PI_MCP_REQUEST_TIMEOUT_SECONDS,
   PI_MCP_SERVER_PREFIX,
   PI_MCP_SESSION_ID_HEADER,
   PI_MCP_WORKSPACE_PLACEHOLDER,
@@ -266,6 +267,7 @@ describe("writePiMcpJson", () => {
         "X-GH-Workspace": PI_MCP_WORKSPACE_PLACEHOLDER,
       },
       exposure: "deferred",
+      timeout: PI_MCP_REQUEST_TIMEOUT_SECONDS,
       description: "ado group",
     })
     expect(written.mcpServers["gh-router-kusto"].url).toBe("http://127.0.0.1:8787/mcp/kusto")
@@ -307,6 +309,23 @@ describe("writePiMcpJson", () => {
       Authorization: PI_MCP_NONCE_PLACEHOLDER,
       "X-GH-Workspace": PI_MCP_WORKSPACE_PLACEHOLDER,
     })
+  })
+
+  test("every entry carries one timeout long enough for a consult", async () => {
+    expect(PI_MCP_REQUEST_TIMEOUT_SECONDS).toBeGreaterThanOrEqual(180)
+    const mirror = await tmpdir()
+    await writePiMcpJson({
+      mirrorDir: mirror,
+      workspace: await tmpdir(),
+      serverUrl: "http://127.0.0.1:8787",
+      groups: [ADO, KUSTO],
+    })
+    const written = JSON.parse(await fs.readFile(path.join(mirror, "mcp.json"), "utf8"))
+    const timeouts = Object.values<{ timeout: number }>(written.mcpServers).map((e) => e.timeout)
+    expect(timeouts).toEqual([
+      PI_MCP_REQUEST_TIMEOUT_SECONDS,
+      PI_MCP_REQUEST_TIMEOUT_SECONDS,
+    ])
   })
 
   test("every entry is deferred, so no server can stall the first prompt", async () => {
