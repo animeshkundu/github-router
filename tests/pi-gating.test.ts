@@ -1,6 +1,11 @@
+import { readFileSync } from "node:fs"
+
 import { describe, expect, test } from "bun:test"
 
+import { PI_REBRIEF_PROFILE_REFUSAL } from "~/lib/hook-prompt-brief"
+import { NON_PERSONA_MCP_TOOLS } from "~/lib/peer-mcp-personas"
 import {
+  profileDescriptor,
   validateBalancedProfilePrerequisites,
   validateCheapestProfilePrerequisites,
 } from "~/lib/launch-profile"
@@ -105,6 +110,47 @@ describe("pi launch advertises only owned surfaces", () => {
   }
 })
 
+describe("MCP one-shot advisor parity", () => {
+  test("prompt_rebrief refuses non-cheapest profiles at the server boundary", async () => {
+    const tool = NON_PERSONA_MCP_TOOLS.find((t) => t.toolNameHttp === "prompt_rebrief")!
+    const args = {
+      ask: "Refactor the widget cache across the store and tests",
+      session_id: `pi-rebrief-gate-${crypto.randomUUID()}`,
+      workspace: process.cwd(),
+    }
+    for (const profileId of ["balanced", "standard", undefined] as const) {
+      const result = await tool.handler(
+        args,
+        undefined,
+        { workspaceSource: "argument", profileId },
+      )
+      expect(result.isError).toBeUndefined()
+      expect(result.content).toEqual([
+        { type: "text", text: PI_REBRIEF_PROFILE_REFUSAL },
+      ])
+    }
+  })
+
+  test("the persona allowlist names advisor exactly where Pi has an advisor model", () => {
+    for (const profileId of ["cheapest", "cheapest2", "local2"] as const) {
+      expect(profileDescriptor(profileId).personaAllowlist?.has("advisor")).toBe(true)
+    }
+    for (const profileId of [
+      "standard",
+      "fast",
+      "cheap",
+      "cheap1m",
+      "cheaplocal",
+      "balanced",
+      "balanced2",
+      "local",
+      "max",
+    ] as const) {
+      expect(profileDescriptor(profileId).personaAllowlist?.has("advisor")).not.toBe(true)
+    }
+  })
+})
+
 describe("pi --no-peers shrinks the surface", () => {
   test("model ids collapse to the lead", () => {
     expect(piProfileModelIds("cheapest", { peers: false })).toEqual([
@@ -131,6 +177,29 @@ describe("pi --no-peers shrinks the surface", () => {
     expect(ext).not.toContain("OracleParams")
     expect(ext).not.toContain("AdvisorParams")
     expect(ext).not.toContain("pi.registerTool")
+  })
+
+  test("the launch passes peers into the extension; peerless drops the relay and /gh-rebrief", () => {
+    // Pin the launcher's argument rather than just the builder's default: a
+    // future edit that drops `peers: peersEnabled` would otherwise leave
+    // `--no-peers` writing the default-on extension.
+    const launcher = readFileSync(new URL("../src/pi.ts", import.meta.url), "utf8")
+    expect(launcher).toContain("peers: peersEnabled,")
+
+    // Default-on carries both cheapest relay seams; --no-peers suppresses the
+    // generated /gh-rebrief command and the whole hook-only MCP relay surface,
+    // including the first-prompt prompt_brief. Sharing the gate is the launch
+    // contract: a peerless session writes no generated MCP client at all.
+    const full = buildPiExtensionSource({ profileId: "cheapest", peers: true })
+    expect(full).toContain('pi.registerCommand("gh-rebrief"')
+    expect(full).toContain('callMcp("search", "prompt_rebrief"')
+    expect(full).toContain('callMcp("search", "prompt_brief"')
+
+    const peerless = buildPiExtensionSource({ profileId: "cheapest", peers: false })
+    expect(peerless).not.toContain('pi.registerCommand("gh-rebrief"')
+    expect(peerless).not.toContain("prompt_rebrief")
+    expect(peerless).not.toContain("prompt_brief")
+    expect(peerless).not.toContain("callMcp")
   })
 
   test("settings drop pi-subagents but keep the built-in footer extension", () => {

@@ -3614,6 +3614,74 @@ describe("launch-profile scoping (allowedGroups / allowedPersonas)", () => {
     }
   })
 
+  // The Oracle description is a routing surface: naming a tool this launch
+  // never publishes sends the model into a -32601. Fast is advisor-free by
+  // allow-list even though its family contract declares one.
+  test("fast Oracle description names no Advisor on an advisor-free launch", async () => {
+    const saved = state.models
+    try {
+      const opus = fakeModel("claude-opus-5.5", ["/v1/messages"])
+      opus.capabilities.limits = {
+        max_context_window_tokens: 1_000_000,
+        max_prompt_tokens: 872_000,
+      } as never
+      opus.capabilities.supports = {
+        adaptive_thinking: true,
+        reasoning_effort: ["high"],
+      }
+      state.models = { object: "list", data: [opus] } as never
+      const { json } = await rpc(
+        { jsonrpc: "2.0", id: 7, method: "tools/list" },
+        { auth: `Bearer ${FAST_NONCE}` },
+      )
+      const tools = (json.result as { tools: Array<{ name: string; description?: string }> }).tools
+      expect(tools.map((t) => t.name)).toContain("oracle")
+      expect(tools.map((t) => t.name)).not.toContain("advisor")
+      const oracleDesc = tools.find((t) => t.name === "oracle")?.description ?? ""
+      expect(oracleDesc.toLowerCase()).not.toContain("advisor")
+      expect(oracleDesc).toContain("not for transcript-aware framing,")
+      // The other independent gate still works: no Astra in this catalog,
+      // so no dead-end escalation is advertised either.
+      expect(oracleDesc).toContain("no escalation peer on this profile")
+    } finally {
+      state.models = saved
+    }
+  })
+
+  test("cheap Oracle description names no Advisor on an advisor-free launch", async () => {
+    const NONCE = "z".repeat(64)
+    const launch = registerLaunch({
+      profileId: "cheap",
+      nonce: NONCE,
+      secret: "cheap-advisor-prose-secret",
+      allowedGroups: new Set(["peers", "search"]),
+      allowedPersonas: new Set(["oracle"]),
+    })
+    const saved = state.models
+    try {
+      const grok = fakeModel("grok-4.6", ["/v1/responses"])
+      grok.capabilities.limits = {
+        max_context_window_tokens: 500_000,
+        max_prompt_tokens: 372_000,
+      } as never
+      grok.capabilities.supports = { reasoning_effort: ["medium"] }
+      state.models = { object: "list", data: [grok] } as never
+      const { json } = await rpc(
+        { jsonrpc: "2.0", id: 8, method: "tools/list" },
+        { auth: `Bearer ${NONCE}` },
+      )
+      const tools = (json.result as { tools: Array<{ name: string; description?: string }> }).tools
+      expect(tools.map((t) => t.name)).toContain("oracle")
+      expect(tools.map((t) => t.name)).not.toContain("advisor")
+      const oracleDesc = tools.find((t) => t.name === "oracle")?.description ?? ""
+      expect(oracleDesc.toLowerCase()).not.toContain("advisor")
+      expect(oracleDesc).toContain("not for transcript-aware framing,")
+    } finally {
+      state.models = saved
+      unregisterLaunch(launch.launchId)
+    }
+  })
+
   test("tools/call rejects a persona outside allowedPersonas with -32601, even on the unscoped union", async () => {
     const { json } = await rpc(
       {
@@ -4129,8 +4197,9 @@ describe("launch-profile scoping (allowedGroups / allowedPersonas)", () => {
       const oracleDesc = tools.find((t) => t.name === "oracle")?.description ?? ""
       expect(oracleDesc).toContain("GPT-6.2 Sol (200K context, high effort)")
       expect(oracleDesc).not.toContain("GPT-5.6 Sol")
-      // cheapest2 carries an Advisor, so its Oracle legitimately points at it.
-      expect(oracleDesc.toLowerCase()).toContain("advisor")
+      // cheapest2 still has an Advisor contract; this launch's allow-list
+      // excludes it, so the Oracle prose must not route callers there.
+      expect(oracleDesc.toLowerCase()).not.toContain("advisor")
 
       let oracleUrl = ""
       const oracleCapture: { body?: { model?: string; reasoning?: { effort?: string }; instructions?: string } } = {}
@@ -4294,7 +4363,9 @@ describe("launch-profile scoping (allowedGroups / allowedPersonas)", () => {
       expect(oracleDesc).not.toMatch(/\b(?:window|effort)\b/i)
       expect(oracleDesc).not.toMatch(/Opus/i)
       expect(oracleDesc).not.toContain("gpt-")
-      expect(oracleDesc.toLowerCase()).toContain("advisor")
+      // `cheaplocal`'s Advisor is a local alias with no MCP entry on this
+      // allow-list, so the Oracle must not name it either.
+      expect(oracleDesc.toLowerCase()).not.toContain("advisor")
       // The caller-facing half of the redaction contract. Both consultants
       // carry it, because the brief is written by the lead or the reviewer
       // before the transport is chosen.

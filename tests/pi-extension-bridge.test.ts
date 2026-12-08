@@ -40,6 +40,33 @@ describe("pi extension surface", () => {
     }
   })
 
+  test("gh-rebrief is a cheapest-family peer command with an additive hidden reply", () => {
+    for (const profileId of ["cheapest", "cheapest2"] as const) {
+      const src = buildPiExtensionSource({ profileId })
+      const cheaplocal = buildPiExtensionSource({ profileId: "cheaplocal" as never })
+      expect(src).toContain('pi.registerCommand("gh-rebrief"')
+      expect(src).toContain('callMcp("search", "prompt_rebrief", PI_WORKSPACE ? { ask, session_id: sid, workspace: PI_WORKSPACE } : { ask, session_id: sid }, ac.signal)')
+      expect(src).toContain('if (process.env.PI_SUBAGENT_CHILD === "1") return;')
+      expect(src).toContain('customType: "gh-router-rebrief"')
+      expect(src).toContain("display: false")
+      expect(src).toContain("triggerTurn: false")
+      expect(src).toContain('const INPUT_REFUSAL = "Rebrief needs a current ask, session id, and workspace. No model spend occurred.";')
+      expect(src).toContain("text === INPUT_REFUSAL")
+      expect(src).toContain("text.indexOf(\"Error: \") === 0")
+      expect(src).toContain("text.indexOf(\"prompt_rebrief\") === 0")
+      expect(src).not.toContain("internal-rebrief")
+      expect(src).toContain('callMcp("search", "prompt_brief"')
+      expect(cheaplocal).toContain('pi.registerCommand("gh-rebrief"')
+      expect(cheaplocal).toContain('callMcp("search", "prompt_rebrief"')
+    }
+    for (const profileId of ["balanced", "balanced2", "local", "local2"] as const) {
+      expect(buildPiExtensionSource({ profileId })).not.toContain("gh-rebrief")
+    }
+    const peerless = buildPiExtensionSource({ profileId: "cheapest", peers: false })
+    expect(peerless).not.toContain("gh-rebrief")
+    expect(peerless).not.toContain("prompt_rebrief")
+  })
+
   test("the statusline footer is profile-independent", () => {
     for (const profileId of ["cheapest", "cheapest2", "balanced", "balanced2"] as const) {
       const src = buildPiExtensionSource({ profileId })
@@ -186,11 +213,11 @@ describe("pi native agent files (pi-subagents contract)", () => {
     expect(cheapest["agents/reviewer.md"]!).toContain("allowedAgents: advisor")
     expect(cheapest["agents/reviewer.md"]!).toContain("allowNestedSubagents: true")
     expect(cheapest["agents/reviewer.md"]!).toContain("watchdog_diff, subagent")
-    expect(cheapest["agents/reviewer.md"]!).toContain("at most 5 advisor rounds")
+    expect(cheapest["agents/reviewer.md"]!).toContain("at most 5 advisor calls")
     // ...and the edge is conditional: `balanced` has no advisor file, so its
     // reviewer's single edge is Explore and the body names no advisor.
     expect(balancedReviewer).not.toContain("allowedAgents: advisor")
-    expect(balancedReviewer).not.toContain("5 advisor rounds")
+    expect(balancedReviewer).not.toContain("5 advisor calls")
     // Nothing else delegates.
     expect(cheapest["agents/explore.md"]!).not.toContain("allowedAgents")
     expect(cheapest["agents/advisor.md"]!).not.toContain("allowedAgents")

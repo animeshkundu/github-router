@@ -218,9 +218,15 @@ describe("peersGroupDescription", () => {
     const oracleOnly = peersGroupDescription(new Set(["oracle"]), false)
     expect(oracleOnly).toContain("oracle")
     expect(oracleOnly).not.toContain("codex_critic")
+    expect(oracleOnly).not.toContain("advisor")
+
+    const bothConsultants = peersGroupDescription(new Set(["oracle", "advisor"]), false)
+    expect(bothConsultants).toContain("oracle")
+    expect(bothConsultants).toContain("advisor")
 
     const empty = peersGroupDescription(new Set<string>(), true)
     expect(empty).not.toContain("oracle")
+    expect(empty).not.toContain("advisor")
     expect(empty).toContain("artifact_")
   })
 

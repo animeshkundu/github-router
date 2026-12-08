@@ -13,6 +13,7 @@ import {
 } from "./aic-statusline-settings"
 import { buildPiAddDirSection } from "./pi-add-dir"
 import { buildPiPlanModeSection } from "./pi-plan-mode"
+import { PI_REBRIEF_INPUT_REFUSAL } from "./hook-prompt-brief"
 import {
   PI_STATUS_COMMAND_ENV,
   PI_STATUSLINE_DEBOUNCE_MS,
@@ -584,12 +585,15 @@ export function buildPiExtensionSource(opts: {
    * off and the generated source carries no seam at all.
    */
   foreign?: PiForeignExtensionInput
+  /** Peers group enabled. Default true; false suppresses peer-backed seams. */
+  peers?: boolean
 }): string {
   // Cheapest-only, like the advisor some profiles carry: the brief is the
   // front-end half of the same floor-raising surface `buildPiAppendSystem`
   // writes the consult contract for, and `balanced` is deliberately floor-free
-  // on both counts.
-  const promptBrief = isCheapestFamily(opts.profileId)
+  // on both counts. `peers` is default-ON for existing callers; a launch that
+  // passes it explicitly suppresses every peer-backed seam, including rebrief.
+  const promptBrief = opts.peers !== false && isCheapestFamily(opts.profileId)
   const lines: Array<string> = []
   lines.push(
     `// gh-router-pi extension (${opts.profileId} mode). Generated per launch; do not edit.`,
@@ -680,6 +684,49 @@ export function buildPiExtensionSource(opts: {
     `      return undefined;`,
     `    }`,
     `  });`,
+    ...(promptBrief
+      ? [
+          // On-demand course correction. The server owns the rewrite (the
+          // generated extension has no import surface); this only relays the
+          // inline ask and re-emits the reply as an additive hidden message.
+          // The guard mirrors before_agent_start: child runners must not spend
+          // a rebrief, and a prompt needs a session id to key the store.
+          `  try {`,
+          `    pi.registerCommand("gh-rebrief", {`,
+          `      description: "Course-correct the current ask with a fresh grounded brief",`,
+          `      handler: async (args, ctx) => {`,
+          `        try {`,
+          `          if (process.env.PI_SUBAGENT_CHILD === "1") return;`,
+          `          const ask = String(args || "").trim();`,
+          `          if (!ask) {`,
+          `            try { ctx.ui.notify("Usage: /gh-rebrief <refined ask>", "warning"); } catch {}`,
+          `            return;`,
+          `          }`,
+          `          const sm = ctx && ctx.sessionManager;`,
+          `          const sid = sm && typeof sm.getSessionId === "function" ? sm.getSessionId() : "";`,
+          `          if (typeof sid !== "string" || !sid) return;`,
+          `          const ac = new AbortController();`,
+          `          const timer = setTimeout(() => { try { ac.abort(); } catch {} }, BRIEF_TIMEOUT_MS);`,
+          `          let reply = "";`,
+          `          try {`,
+          `            reply = await callMcp("search", "prompt_rebrief", PI_WORKSPACE ? { ask, session_id: sid, workspace: PI_WORKSPACE } : { ask, session_id: sid }, ac.signal);`,
+          `          } finally { clearTimeout(timer); }`,
+          `          const text = stripNul(String(reply || "")).trim();`,
+          `          const INPUT_REFUSAL = ${JSON.stringify(PI_REBRIEF_INPUT_REFUSAL)};`,
+          `          // Advisory hidden context only: a refusal says no rewrite was`,
+          `          // produced, so never let it steer the model's next turn.`,
+          `          if (!text || text === INPUT_REFUSAL || text.indexOf("Error: ") === 0 || text.indexOf("prompt_rebrief") === 0) return;`,
+          `          // Hidden custom message: additive context, never a replacement`,
+          `          // for the user's turn or the model's own planning.`,
+          `          pi.sendMessage({ customType: "gh-router-rebrief", content: text, display: false }, { triggerTurn: false, deliverAs: "followUp" });`,
+          `        } catch {`,
+          `          return;`,
+          `        }`,
+          `      },`,
+          `    });`,
+          `  } catch {}`,
+        ]
+      : []),
     ...(promptBrief
       ? [
           // The Claude front-end for this is the `UserPromptSubmit` hook
@@ -780,11 +827,11 @@ export function buildPiSkills(opts: {
       ? [
           "Call `mcp__gh-router-peers__oracle` (load it with `tool_search` if it is",
           "not in the tool list yet) with the decision, the options considered, and",
-          "the missing-context gaps. The oracle is cold-start: it sees only what you",
-          "pass. Its verdict is advisory — verify with tests and code, never",
-          "substitute votes for verification. (The MCP tool is the one-shot consult;",
-          "the `oracle` subagent is the same role for interactive follow-ups — same",
-          "name, different invocation. Prefer the tool for a single verdict.)",
+          "the missing-context gaps. This is the canonical one-shot consult. The",
+          "oracle is cold-start: it sees only what you pass. Its verdict is advisory —",
+          "verify with tests and code, never substitute votes for verification. (The",
+          "`oracle` subagent is the same role for bounded interactive follow-ups — a",
+          "deprecated alias; prefer the tool for a single verdict.)",
         ]
       : [
           "Delegate to the `oracle` subagent through the `subagent` tool with the",
@@ -882,9 +929,13 @@ export function buildPiSkills(opts: {
           "",
           "# Advisor review",
           "",
-          "The lead plans directly (there is no Plan subagent). Review the final plan",
-          "with the `advisor` subagent before presenting it. Advisory only: it never",
-          "executes and never overrides verification.",
+          "The lead plans directly (there is no Plan subagent). For a single final-plan",
+          "review call `mcp__gh-router-peers__advisor` (load it with `tool_search` if it",
+          "is not in the tool list yet) with a self-contained brief: objective, current",
+          "job, verified evidence, confidence, and one neutral question. It is cold-start",
+          "and advisory only: it never executes and never overrides verification. The",
+          "same-named `advisor` subagent is a bounded, deprecated alias for interactive",
+          "follow-ups — prefer the tool for the one-shot review.",
         ].join("\n"),
       })
     }
@@ -944,7 +995,7 @@ export function buildPiPrompts(opts: {
         'description: Advisory review of the current plan before presenting',
         'argument-hint: "[plan]"',
         "---",
-        "Review the final plan with the advisor subagent (advisory) before presenting it: ${1:-the current plan}.",
+        "For a single advisory review of the final plan, call mcp__gh-router-peers__advisor with a self-contained brief before presenting it: ${1:-the current plan}. Use the same-named subagent only as a bounded deprecated alias for a follow-up.",
       ].join("\n"),
     })
   }

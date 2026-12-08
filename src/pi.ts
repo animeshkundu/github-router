@@ -827,6 +827,7 @@ export const pi = defineCommand({
           profileId,
           bridge: bridgeStats ? { stats: bridgeStats, scopedRules: bridgeScoped } : undefined,
           foreign,
+          peers: peersEnabled,
         }),
       )
       // Every scoped group reaches Pi through Pi's own `mcp.json` in the

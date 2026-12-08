@@ -182,7 +182,7 @@ export const CHEAP_PROFILE: LaunchProfileDescriptor = Object.freeze({
 export const CHEAPEST_PROFILE: LaunchProfileDescriptor = Object.freeze({
   id: "cheapest",
   nativeRoster: new Set(CHEAPEST_PROFILE_NATIVE_AGENT_NAMES),
-  personaAllowlist: new Set(["oracle"]),
+  personaAllowlist: new Set(["oracle", "advisor"]),
   allowedGroups: new Set(["peers", "search", "workers", "browser", "ado", "kusto", "cloudagent", "workiq"]),
   hasCoordinator: false,
 })
@@ -209,7 +209,7 @@ export const BALANCED_PROFILE: LaunchProfileDescriptor = Object.freeze({
 export const CHEAPEST2_PROFILE: LaunchProfileDescriptor = Object.freeze({
   id: "cheapest2",
   nativeRoster: new Set(cheapestContractFor("cheapest2").nativeAgentNames),
-  personaAllowlist: new Set(["oracle"]),
+  personaAllowlist: new Set(["oracle", "advisor"]),
   allowedGroups: new Set(["peers", "search", "workers", "browser", "ado", "kusto", "cloudagent", "workiq"]),
   hasCoordinator: false,
 })
@@ -280,7 +280,7 @@ export const LOCAL_PROFILE: LaunchProfileDescriptor = Object.freeze({
 export const LOCAL2_PROFILE: LaunchProfileDescriptor = Object.freeze({
   id: "local2",
   nativeRoster: new Set(localContractFor("local2").nativeAgentNames),
-  personaAllowlist: new Set(["oracle"]),
+  personaAllowlist: new Set(["oracle", "advisor"]),
   allowedGroups: new Set(["peers", "search", "browser", "ado", "kusto", "cloudagent", "workiq"]),
   hasCoordinator: false,
 })

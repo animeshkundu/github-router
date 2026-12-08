@@ -17,6 +17,7 @@ import {
   PI_HELPERS_WEB_ACCESS,
   PI_IMAGE_RESIZE_MAX_BYTES,
   piAdvisorModel,
+  piAdvisorToolReachable,
   piApiForEndpoints,
   piImageResizeFor,
   piLeadModel,
@@ -34,6 +35,7 @@ import {
   PI_LOCAL_THINKING_BUDGETS,
   PI_PROFILE_CONTEXT_TOKENS,
 } from "~/lib/pi-models-settings"
+import { FRESH_CONSULT_CONTRACT } from "~/lib/claude-md-injection"
 import { LOCAL_PROFILE_LEAD_CONTEXT_TOKENS } from "~/lib/local-profile-contract"
 import { EFFORT_ORDER } from "~/lib/reasoning-effort"
 import { piTierThresholdFor } from "~/lib/pi-tier-windows"
@@ -101,6 +103,56 @@ describe("pi balanced profile", () => {
     expect(buildPiAppendSystem("balanced")).toContain("no advisor")
     const ext = buildPiExtensionSource({ profileId: "balanced" })
     expect(ext).not.toContain("advisor")
+  })
+
+  test("MCP advisor prose follows the persona allowlist, not just the role", () => {
+    const cheaplocal = "cheaplocal" as never
+    expect(piAdvisorModel(cheaplocal)).toBeDefined()
+    expect(piAdvisorToolReachable(cheaplocal)).toBe(false)
+    expect(buildPiAgentFiles(cheaplocal)["agents/advisor.md"]).toContain(
+      "subagent-only advisor",
+    )
+    expect(buildPiAgentFiles(cheaplocal)["agents/reviewer.md"]).toContain(
+      "advisor subagent",
+    )
+    expect(buildPiAgentFiles(cheaplocal)["agents/reviewer.md"]).not.toContain(
+      "mcp__gh-router-peers__advisor",
+    )
+    expect(buildPiAppendSystem(cheaplocal)).not.toContain(
+      "mcp__gh-router-peers__advisor",
+    )
+    for (const profileId of ["balanced", "balanced2", "local"] as const) {
+      const files = buildPiAgentFiles(profileId)
+      for (const content of Object.values(files)) {
+        expect(content).not.toContain("mcp__gh-router-peers__advisor")
+      }
+      expect(buildPiAppendSystem(profileId)).not.toContain("mcp__gh-router-peers__advisor")
+    }
+    for (const profileId of ["cheapest", "cheapest2", "local2"] as const) {
+      const files = buildPiAgentFiles(profileId)
+      expect(files["agents/reviewer.md"]).toContain("mcp__gh-router-peers__advisor")
+      expect(buildPiAppendSystem(profileId)).toContain("mcp__gh-router-peers__advisor")
+    }
+  })
+
+  test("cheaplocal digest keeps the consult contract without naming the absent MCP advisor", () => {
+    const cheaplocal = "cheaplocal" as never
+    expect(piAdvisorModel(cheaplocal)).toBeDefined()
+    expect(piAdvisorToolReachable(cheaplocal)).toBe(false)
+    const digest = buildPiAppendSystem(cheaplocal)
+    // The pointer is gated by TOOL reachability, not just the role: advertising
+    // the MCP advisor here would send the lead to a -32601 tool.
+    expect(digest).not.toContain("mcp__gh-router-peers__advisor")
+    // The role does exist, so "no advisor" would be as false as the tool name.
+    expect(digest).not.toContain("There is no advisor")
+    expect(digest).toContain("advisor subagent for a single consult")
+    expect(digest).toContain("peers MCP advisor tool is not available")
+    // The full FRESH policy survives the transport switch unchanged.
+    expect(digest).toContain(FRESH_CONSULT_CONTRACT.trimEnd())
+    expect(digest).toContain("make the brief self-contained")
+    // Profiles with no advisor role still say so truthfully.
+    expect(buildPiAppendSystem("balanced")).toContain("There is no advisor")
+    expect(buildPiAppendSystem("balanced")).not.toContain("advisor subagent")
   })
 
   test("reviewer may delegate Explore", () => {
@@ -426,6 +478,65 @@ describe("pi models.json local profiles", () => {
       expect(oracle).toContain('tools: ""')
       expect(oracle).not.toContain("tools: read")
     }
+  })
+
+  test("the advisor alias is tool-less and both aliases advertise the canonical MCP consult", () => {
+    for (const profileId of ["cheapest", "cheapest2", "local2"] as const) {
+      const files = buildPiAgentFiles(profileId)
+      const advisor = files["agents/advisor.md"]
+      const oracle = files["agents/oracle.md"]
+      expect(advisor).toBeDefined()
+      expect(advisor).toContain('tools: ""')
+      expect(advisor).not.toContain("tools: read")
+      expect(advisor).not.toContain("tools: grep")
+      expect(advisor).not.toContain("tools: find")
+      expect(advisor).not.toContain("tools: ls")
+      // pi-subagents 0.90.0 removed turn budgets; no dead frontmatter key.
+      for (const agent of Object.values(files)) {
+        expect(agent).not.toContain("max_turns")
+        expect(agent).not.toContain("turnBudget")
+      }
+      expect(advisor).toContain("deprecated interactive alias of mcp__gh-router-peers__advisor")
+      expect(oracle).toContain("deprecated interactive alias of mcp__gh-router-peers__oracle")
+    }
+    const cheaplocal = buildPiAgentFiles("cheaplocal" as never)
+    expect(cheaplocal["agents/advisor.md"]).toContain('tools: ""')
+    expect(cheaplocal["agents/oracle.md"]).toContain(
+      "deprecated interactive alias of mcp__gh-router-peers__oracle",
+    )
+    expect(cheaplocal["agents/advisor.md"]).not.toContain("max_turns")
+  })
+
+  test("generated guidance prefers one-shot MCP tools and keeps the reviewer→advisor edge", () => {
+    for (const profileId of ["cheapest", "cheapest2"] as const) {
+      const files = buildPiAgentFiles(profileId)
+      const reviewer = files["agents/reviewer.md"]!
+      expect(reviewer).toContain("allowedAgents: advisor")
+      expect(reviewer).toContain("allowNestedSubagents: true")
+      expect(reviewer).toContain("mcp__gh-router-peers__advisor")
+      expect(reviewer).not.toContain("at most 5 advisor rounds")
+      const digest = buildPiAppendSystem(profileId)
+      expect(digest).toContain("mcp__gh-router-peers__oracle")
+      expect(digest).toContain("mcp__gh-router-peers__advisor")
+      expect(digest).toContain("deprecated aliases retained only for interactive follow-ups")
+      // Fresh context and cost/verification framing survive the transport switch.
+      expect(digest).toContain("Consulting `advisor` and `oracle`")
+      expect(digest).toContain("make the brief self-contained")
+      expect(digest).toContain("each costs real time and money")
+      expect(digest).toContain("Verify, don't vote")
+    }
+    const skills = buildPiSkills({ profileId: "cheapest", peers: true, swe: true })
+    const advisorSkill = skills.find((s) => s.dir === "gh-advisor")!
+    expect(advisorSkill.content).toContain("mcp__gh-router-peers__advisor")
+    expect(advisorSkill.content).toContain("deprecated alias")
+    const planReview = buildPiPrompts({ profileId: "cheapest", swe: true }).find(
+      (p) => p.name === "plan-review",
+    )!
+    expect(planReview.content).toContain("mcp__gh-router-peers__advisor")
+    expect(planReview.content).toContain("deprecated alias")
+    const oracleSkill = skills.find((s) => s.dir === "gh-oracle")!
+    expect(oracleSkill.content).toContain("canonical one-shot consult")
+    expect(oracleSkill.content).toContain("deprecated alias")
   })
 })
 
@@ -1194,9 +1305,10 @@ describe("pi extension source", () => {
     }
   })
 
-  test("the only MCP call left is the cheapest-family prompt brief", () => {
+  test("the only MCP calls left are the cheapest-family prompt brief and rebrief", () => {
     const cheapest = buildPiExtensionSource({ profileId: "cheapest" })
     expect(cheapest).toContain('callMcp("search", "prompt_brief"')
+    expect(cheapest).toContain('callMcp("search", "prompt_rebrief"')
     // The brief is workspace-scoped: it reads the repository to ground the
     // note, so the relay passes the workspace in the arguments and on the
     // session header both.
@@ -1206,6 +1318,10 @@ describe("pi extension source", () => {
     // NUL bytes are stripped before crossing the MCP boundary so strict
     // downstream JSON consumers never see a literal U+0000.
     expect(cheapest).toContain("stripNul")
+    const peerless = buildPiExtensionSource({ profileId: "cheapest", peers: false })
+    expect(peerless).not.toContain("prompt_brief")
+    expect(peerless).not.toContain("prompt_rebrief")
+    expect(peerless).not.toContain("callMcp")
     expect(buildPiExtensionSource({ profileId: "balanced" })).not.toContain("callMcp")
   })
 })

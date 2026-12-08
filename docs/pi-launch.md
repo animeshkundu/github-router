@@ -11,13 +11,13 @@ identities named below:
 | `cheapest2` | `gpt-6-luna` / max, 272K tier window | Explore (Luna/high), General-Purpose (Luna/max), reviewer (Luna/max, protege of the Advisor); no Plan | Sol 6.2/high Advisor (plan review + capped reviewer rounds), Sol 6.2/high Oracle |
 | `balanced` | `gpt-5.6-sol` / medium, 272K tier window | Explore (Luna/high), General-Purpose (Luna/max), reviewer (Sol 5.6/high, may delegate Explore); no Plan | Grok 4.6/medium Oracle only — **advisor-free by design** |
 | `balanced2` | `gpt-6.2-sol` / medium, 272K tier window | Explore (Luna/high), General-Purpose (Luna/max), reviewer (Sol 6.2/high, may delegate Explore); no Plan | Grok 4.7/medium Oracle only — **advisor-free by design** |
-| `local` | `opus` on the local server, 272K Pi window (200K for the Claude client) | Explore (`haiku`/high), General-Purpose (`sonnet`/max), reviewer (`opus`/max); no Plan | none: `local` runs **every** agent turn on the local server, so it carries no Oracle and no Advisor (the builtin `oracle` is disabled in settings). The browser page compressor is the one model-backed Copilot exception, shared with `local2`; web search rides Copilot's MCP endpoint without a model |
+| `local` | `opus` on the local server, 272K Pi window (200K for the Claude client) | Explore (`haiku`/high), General-Purpose (`sonnet`/max), reviewer (`opus`/max); no Plan | `opus`/`max` Oracle on the local server, with no Advisor. The browser page compressor is the one Copilot-model exception, shared with `local2`; web search rides Copilot's MCP endpoint without a model |
 | `local2` | `opus` on the local server, 272K Pi window (200K for the Claude client) | Explore (`haiku`/high), General-Purpose (`sonnet`/max), reviewer (`opus`/max); no Plan | Sol 6.2/high Advisor (plan review + capped reviewer rounds), Sol 6.2/high Oracle |
 
 Both `-2` profiles inherit everything else from their base: the delegation
-graph, the peer set, the prompt-rewrite brief (`cheapest` family only), and
-the compaction reserves. `balanced2` keeps the declarative `astra` slot
-(`gpt-6-astra`, not callable on this family). Copilot profiles budget against
+graph, the peer set, the prompt-rewrite brief and `/gh-rebrief`
+(`cheapest` family only), and the compaction reserves. `balanced2` keeps the
+declarative `astra` slot (`gpt-6-astra`, not callable on this family). Copilot profiles budget against
 bare Default-tier windows (272K Luna/Sol, 200K Grok); the local family budgets
 against its own 272K Pi window, described below, which is a different number
 from the 200K window the Claude client sees on the same launch.
@@ -41,7 +41,8 @@ accounting anywhere; see [Tier-priced context windows](#tier-priced-context-wind
 The two local aliases are the Pi counterpart of the Claude `-m local` /
 `-m local2` launch profiles: the main loop runs against a locally running
 server that already speaks Anthropic Messages. `local` sends every role
-there, subagents included; `local2` keeps two Copilot consumers, the Oracle
+there, subagents included — including its Oracle, which is another call to
+the local endpoint; `local2` keeps two Copilot consumers, the Oracle
 and the Advisor, both on `gpt-6.2-sol`. The endpoint is configured exactly
 as the Claude launcher configures it — `--localurl <url>` > `--localport
 <port>` > `GH_ROUTER_LOCAL_BASE_URL` > `GH_ROUTER_LOCAL_PORT` > the default
@@ -55,7 +56,7 @@ On the Pi side that means these concrete differences from a Copilot profile:
 - The provider's `api` is `anthropic-messages` (every Copilot-served row —
   `local2`'s Oracle and Advisor — is pinned back to `openai-responses`, so
   the two never mix). `local` has no Copilot-served row at all: it runs the
-  lead, every native role, and nothing else.
+  lead, every native role, and its Oracle on the local endpoint.
 - The provider's `baseUrl` is the proxy ORIGIN, not `<proxy>/v1`: Pi's
   bundled Anthropic client POSTs `{baseUrl}/v1/messages`, so the `/v1` root
   produced `/v1/v1/messages` and a proxy 404 (measured against the installed
@@ -88,20 +89,16 @@ On the Pi side that means these concrete differences from a Copilot profile:
   clients report two windows because they are two windows. The window, the
   compaction reserve and the thinking budget move **together** — see
   [Native compaction stays authoritative](#how-it-cooperates-with-pi).
-- `local` emits no `oracle` agent file. Every agent turn on this profile is
-  a local turn, and a consultant is the one role that cannot be — so the
-  role is absent rather than re-pointed: no file, no `gh-oracle` skill, no
-  `/plan-review`, no consult prose in the digest, no `allowedAgents: …,
-  oracle` edge on `General-Purpose`. Because our file is what shadows the
-  builtin, dropping it requires the matching settings entry:
-  `subagents.agentOverrides.oracle = {disabled: true}`. Without that, the
-  builtin `oracle` (and the `advisor` alias it owns) would take the empty
-  slot on a model of its own choosing — on the one profile that may bill no
-  Copilot model.
+- `local` still emits the Oracle: its MCP tool and same-named subagent are
+  pinned to the local `opus` tier, the same role the lead uses at `max`
+  effort. It emits no Advisor — the one consultant this profile does not
+  have — so no `gh-advisor` skill, no `/plan-review`, and no advisor prose in
+  the digest. The builtin `oracle` remains shadowed by our pinned file;
+  `subagents.agentOverrides.oracle` is not disabled.
 - `workers` is not published on either local profile, because a worker
-  subagent resolves and runs a Copilot model. `peers` is published only while
-  it holds a tool: on `local` that means the artifact review panel, on
-  `local2` the Oracle and the artifact panel.
+  subagent resolves and runs a Copilot model. `peers` is published while
+  it holds a tool: on both local profiles that includes the Oracle and the
+  artifact review panel.
 
 Lead turns are recorded in the AIC ledger at zero (`recordZeroCostRequest`,
 keyed on the raw id), so the footer reads `[AIC 0.00]` / `~$0.00` on `local`.
@@ -110,6 +107,15 @@ Copilot-billed credits. See
 [`default-models.md`](default-models.md#local-launch-profiles--m-local--m-local2)
 for the full contract.
 
+Every Pi profile emits an `oracle`, including `local`. The canonical one-shot
+consults are the MCP tools `mcp__gh-router-peers__oracle` and
+`mcp__gh-router-peers__advisor` (the latter only on `cheapest`, `cheapest2`,
+and `local2`); each takes `{query, context}`, runs exactly one dispatch, and
+has no tools, images, or continuation. Prefer the MCP tool for a single
+consult. The same-named `oracle` and `advisor` Pi subagents are deprecated,
+bounded aliases retained only for interactive follow-ups: they are not a
+hard one-shot surface, so never use them when one dispatch is the contract.
+
 Roster notes: our `reviewer`/`oracle` agent files intentionally shadow the
 same-named pi-subagents builtins (pinned models); builtin
 `scout`/`worker`/`researcher`/`evidence-auditor` are disabled via settings
@@ -117,8 +123,7 @@ same-named pi-subagents builtins (pinned models); builtin
 as are the external-CLI families `claude-code`/`codex-exec`/`cursor-agent`
 (+ `-writer` variants — they shell out to other CLIs with ambient auth,
 off-proxy and off-ledger), while builtin `delegate` stays enabled as the
-cheap append-mode path. `local` additionally disables builtin `oracle`,
-since it emits no replacement file.
+cheap append-mode path.
 Every emitted agent leaves `async` unset, which inherits pi-subagents'
 `asyncByDefault` (default `true`): a `subagent` call returns a run id
 immediately and independent children run in parallel. Background children are
@@ -127,7 +132,10 @@ also the ones that load the parent's ambient extensions (Pi core tools
 `tools` allowlist no longer costs a child its core tools — pi-subagents 0.88.0
 stopped treating core tools as missing extension tools. Foreground is now a
 per-call choice: pass `async: false` when the parent must block on this launch,
-or set `subagents.asyncByDefault: false` host-wide. `contact_supervisor`
+or set `subagents.asyncByDefault: false` host-wide. Installed `pi-subagents`
+0.90.0 removed the old `max_turns` frontmatter knob; the same-named consult
+aliases are bounded by the session only, not by a turn budget, so the MCP
+tools remain the only guaranteed one-shot path. `contact_supervisor`
 appears only on `General-Purpose` (blocked-writer escalation) by contract —
 leaves deliberately never page the supervisor, even though core slots would
 let them.
@@ -163,10 +171,10 @@ plus the mode identity. Each surface rides a flag:
 
 | Flag | Default | Surface |
 |---|---|---|
-| `--peers` / `--no-peers` | **on** | Native agent files, the `peers` MCP group (`mcp__gh-router-peers__oracle`, plus the `advisor` subagent wherever the profile carries one), `gh-oracle` skill, `pi-subagents` package (**extensions only** — its skills/prompts are filtered out so they never reach Ctrl+O). `--no-peers` drops all of it (plus the server-side allow-list) and validates the lead model only. |
+| `--peers` / `--no-peers` | **on** | Native agent files, the `peers` MCP group (`mcp__gh-router-peers__oracle` on every profile, plus `mcp__gh-router-peers__advisor` on `cheapest`/`cheapest2`/`local2`), `gh-oracle` skill, `pi-subagents` package (**extensions only** — its skills/prompts are filtered out so they never reach Ctrl+O). The same-named agents are deprecated bounded aliases for interactive follow-ups, not the canonical one-shot consults. `--no-peers` drops all of it (plus the server-side allow-list) and validates the lead model only. |
 | `--helpers` / `--no-helpers` | **on** (peers-gated) | Helpful bundle, extensions-only filtered: allowlisted `pi-agent-extensions` (`sessions`, `ask-user`, `todos`, `handoff`, `context`, `answer`, `cwd-history`, `session-breakdown`, `notify` — no `review`/`loop`/`workflow`/`control`/footer and no `files` picker, whose `ctrl+shift+o` would collide with the UI's extra-detail toggle), plus `pi-web-access` only when neither `--search` nor `--browse` is on (else it double-pays our ColBERT/browser surfaces). `--no-helpers` keeps `pi-subagents` + `gh-router-pi` only. Peerless launches skip the bundle (no delegation floor). |
 | `--ui` / `--no-ui` | **on** | Claude-Code look: Pi follows the terminal's own palette (`theme: system`, `terminalTheme: true`) — the same colours the terminal uses for every other tool, and light/dark switches are tracked automatically. The six genuine Claude Code palettes still ship themes-only from `better-claude-code-ui` (`claude-code-dark` `#D77757` coral, `claude-code-light`, …), one `/settings` pick away. cc-ui chrome derives from the active theme (`themeAdaptive: true`), tool rows collapse to one line (`summary`/`count` modes) on transparent backgrounds, and finished thinking collapses to `Thought for Xs` (`thinkingMode: live`). Bash row labels stay **off**: upstream's `model` default adds a tool field plus an instruction line to every turn, a standing token cost for a cosmetic. Thinking blocks hidden via native `hideThinkingBlock` regardless of this flag (the cc-ui `Thought for Xs` one-liner has no off switch upstream — it is the minimum). Presentational only, zero model cost. `--no-ui` restores stock Pi rendering. `pi-code` behaviors stay a manual recipe — its `/memory` + `/context` commands would collide with the router-owned pair (Pi offers no per-command filtering inside one extension). |
-| `--swe` | off | Pipeline surface: `gh-delegate` (+`gh-advisor` wherever the profile carries an Advisor) skills, `review` / `parallel-review` (+`plan-review` on the same profiles) prompts |
+| `--swe` | off | Pipeline surface: `gh-delegate` (+`gh-advisor` on `cheapest`/`cheapest2`/`local2`) skills, `review` / `parallel-review` (+`plan-review` on the same profiles) prompts |
 | `--search` | off | ColBERT provision + the `gh-search-first` skill prose. The `code` tool itself is published on every launch (see the MCP section), so this flag now owns only the ColBERT-specific advice, which would be wrong on a Bluebird or lexical backend. It also selects which search-order line the digest carries (`PI_SEARCH_ORDER_LINE` with it, `PI_SEARCH_ORDER_LEXICAL_LINE` without): the line follows the tool, not the flag |
 | `--browse` | off | Browser MCP group when a supported browser is installed |
 | `--bluebird` | auto on an Azure DevOps remote | Routes the `code` tool's `semantic` and `lexical` modes to Bluebird server-side. The tool is already on the `search` group, so nothing extra is emitted; the description and the runtime `source` label say which engine answered. `gh-search-first` prose and `pi-web-access` deliberately stay on `--search`: neither is Bluebird's job |
@@ -224,7 +232,7 @@ set matches what Claude publishes for the same flags:
 
 | Group | Emitted when | Key |
 |---|---|---|
-| `peers` | `--peers` (default on) | `gh-router-peers` |
+| `peers` | `--peers` (default on) | `gh-router-peers` — exposes `oracle` on every profile (local transport on `local`); `advisor` only on `cheapest`, `cheapest2`, and `local2` |
 | `search` | always | `gh-router-search` |
 | `workers` | the browse agent's model resolves, on a non-local profile | `gh-router-workers` |
 | `browser` | `--browse` and a supported browser is installed | `gh-router-browser` |
@@ -354,9 +362,11 @@ Pi allows `--no-peers`. Do not "fix" this back into parity.
   `mcp__gh-router-search__code`, and the rest. The extension keeps two
   non-tool seams: the prompt-submit relay and the statusline footer.
   Guidance lives in skills (`gh-oracle`, `gh-search-first`,
-  `gh-delegate`, plus `gh-advisor` on every profile that carries an
-  Advisor) and `/review`, `/parallel-review` (+ `/plan-review` on the same
-  profiles) prompts, all pointing at those MCP tool names.
+  `gh-delegate`, plus `gh-advisor` on `cheapest`, `cheapest2`, and
+  `local2`) and `/review`, `/parallel-review` (+ `/plan-review` on the same
+  profiles) prompts, all pointing at those MCP tool names. `gh-oracle`
+  steers single consults to `mcp__gh-router-peers__oracle`, with the
+  same-named subagent only as an alias fallback for interactive follow-ups.
 - **Per-prompt brief, full `UserPromptSubmit` parity.** The extension
   registers a `before_agent_start` handler that relays the user's prompt to a
   hook-only MCP tool, `prompt_brief` (group `search`, hook-nonce
@@ -373,6 +383,18 @@ Pi allows `--no-peers`. Do not "fix" this back into parity.
   front-ends out, `GH_ROUTER_DISABLE_PROMPT_STEER=1` disables the steer).
   The handler stands down inside a `pi-subagents` child process so a fanout
   cannot spend one brief per child.
+
+  **On-demand `/gh-rebrief`.** Every Pi launch that carries the cheapest
+  prompt-rewrite surface (`cheapest` and `cheapest2`; `cheaplocal` is not a
+  Pi profile) also registers `/gh-rebrief "<ask>"` through the same extension.
+  Unlike the first-prompt rewrite, which runs at most once
+  per session, each explicit invocation re-runs the Sol rewrite over the
+  current ask, the stored original ask, the done-so-far digest, and recent
+  transcript, emitting an additive advisory brief; it never replaces the
+  user's prompt. It is a hook-only `prompt_rebrief` call on the `search`
+  group (never listed to the model), is top-level only, and refuses with
+  guidance outside the cheapest family rather than spending a rewrite.
+  A clean miss falls open to the shared search tip and steer goal.
 
   Only the PROSE differs, through `PromptProseOverrides`: Pi has no
   `/gh-research` or `/gh-orchestrate` skills and its native MCP servers carry

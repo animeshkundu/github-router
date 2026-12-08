@@ -306,7 +306,7 @@ The raw aliases `local` and `local2` point the MAIN agent loop at a local infere
 | `Explore` | `haiku` | same |
 | `General-Purpose` | `sonnet` | same |
 | Advisor | none (the tool is disabled, see below) | `gpt-6.2-sol` / high, served by Copilot |
-| Oracle peer | `opus` / `max`, served by the local endpoint | `gpt-6.2-sol` / high, served by Copilot |
+| Oracle peer | `opus` / `max`, served by the local endpoint (in Pi too) | `gpt-6.2-sol` / high, served by Copilot |
 | Window / roster | 200K for the Claude client, 272K in `github-router pi` (see below) / the three natives above, no `Plan`, no coordinator | same |
 | MCP groups | `peers` (artifact tools + the Oracle), `search`, `browser`, `ado`, `kusto`, `cloudagent` | same |
 | Prompts | the local family's own, assumption-free | same |
@@ -358,6 +358,17 @@ still cannot run locally. The Advisor tool is therefore disabled outright
 (`subagents.agentOverrides.oracle` is NOT involved; see `LOCAL_PROFILE`'s
 `personaAllowlist` for the Oracle and the curated-Advisor gate for the Advisor).
 
+For Pi, every profile emits an Oracle — including `local`, whose Oracle runs
+on the local `opus` tier described above. The MCP tools
+`mcp__gh-router-peers__oracle` and `mcp__gh-router-peers__advisor` are the
+canonical one-shot consults (`{query, context}`, one dispatch, no tools):
+`oracle` on every profile, `advisor` only on `cheapest`, `cheapest2`, and
+`local2`, absent on `local` and both balanced profiles. The same-named Pi
+subagents are deprecated, bounded aliases for interactive follow-ups, not a
+hard one-shot surface. Pi's cheapest prompt-rewrite launches (`cheapest` and
+`cheapest2`) also expose `/gh-rebrief "<ask>"`, which re-runs the rewrite on
+demand; the first-prompt `prompt_brief` remains one-shot per session.
+
 That is a runtime guard, not prompt guidance. `src/lib/copilot-model-policy.ts` derives a process policy from the launch registry (`activeCopilotModelPolicy`, most restrictive wins) and every Copilot egress asserts it: `createChatCompletions`, `createResponses`, `createMessages`/`countTokens` (via `assertCopilotMessagesBodyAllowed`), the MCP `dispatchModelCall`, and the two first-mate background judges (the micro-classifier and the Tier1 shadow judge), which build their own `/chat/completions` request instead of going through a `create-*` service and therefore consult the policy by hand. Those two decline with a `null` verdict rather than throwing, so a local launch escalates instead of auto-accepting — fail-closed, with no change on an unrestricted profile. Under `local` the verdict is `forbidden`, and under `local2` it is the hardcoded family set `{sol, luna}` (`LOCAL2_COPILOT_MODEL_FAMILIES`). `forbidden` admits one named surface carve-out, `browse`: the `--browse` extension's page compressor runs a Copilot model over page text, which is a browser feature rather than a subagent, and it stays available on both profiles. Everything else that is Copilot-backed carries no model and is untouched: `web` search (GitHub PAT), the `browser_*` tools' own mechanics, and the `ado`/`kusto`/`cloudagent` data groups.
 
 The `workers` group is absent on both, because a worker subagent resolves and runs a Copilot model. `peers` stays permitted for two things and only those: the artifact review tools (human review, not inference) and the Oracle. With the artifact panel off the group still holds the Oracle and is still published; the persona allow-list is what keeps every other Copilot-served peer unlisted and therefore uncallable.
@@ -400,7 +411,7 @@ A local lead turn costs nothing, and the ledger says so rather than staying sile
 
 ### Pi
 
-`github-router pi -m local [--localport <port> | --localurl <url>]` configures the endpoint through the same resolver, so both subcommands accept the same spellings. Pi's `models.json` provider speaks `anthropic-messages`, the tier rows are the three bare ids at a 200K window carrying the launch's session id as a per-model header, and no `cost` or `thinkingLevelMap` is emitted for them (the ladder is unknown, so it is omitted rather than guessed). Copilot-served rows (the `local2` Oracle and Advisor) are pinned to `openai-responses`, because a Copilot row left on the local provider default would send a real Copilot id to the local server. `local` emits no such row: its Oracle is one of the three tier ids, which is why its provider carries exactly `opus`/`sonnet`/`haiku` and the Oracle agent file is pinned to the tier its lead already uses.
+`github-router pi -m local [--localport <port> | --localurl <url>]` configures the endpoint through the same resolver, so both subcommands accept the same spellings. Pi's `models.json` provider speaks `anthropic-messages`, the tier rows are the three bare ids at a 272K Pi window (200K for the Claude client; see above) carrying the launch's session id as a per-model header, and no `cost` or `thinkingLevelMap` is emitted for them (the ladder is unknown, so it is omitted rather than guessed). Copilot-served rows (the `local2` Oracle and Advisor) are pinned to `openai-responses`, because a Copilot row left on the local provider default would send a real Copilot id to the local server. `local` emits no such row: its Oracle is one of the three tier ids, which is why its provider carries exactly `opus`/`sonnet`/`haiku` and the Oracle agent file is pinned to the tier its lead already uses.
 
 ### Non-assumptions
 

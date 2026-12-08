@@ -144,6 +144,9 @@ const GROUP_DESCRIPTIONS: Record<string, string> = {
 const PEERS_ORACLE_SENTENCE =
   "oracle, a stateless expert consultant. Reach for oracle when repository evidence alone cannot settle a self-contained technical trade-off."
 
+const PEERS_ADVISOR_SENTENCE =
+  "advisor, a fresh-context framing consultant. Reach for advisor when trajectory or approach needs counsel rather than a self-contained trade-off."
+
 /** What the artifact tools do, in the same one-line voice. */
 const PEERS_ARTIFACT_SENTENCE =
   "The artifact_* tools open a workspace file in the human review panel and drain the reviewer's comments and actions; reach for them when a human has to look at the result before work continues."
@@ -168,6 +171,7 @@ export function peersGroupDescription(
   if (personas === undefined) return GROUP_DESCRIPTIONS.peers
   const parts: Array<string> = []
   if (personas.has("oracle")) parts.push(PEERS_ORACLE_SENTENCE)
+  if (personas.has("advisor")) parts.push(PEERS_ADVISOR_SENTENCE)
   if (artifactAvailable) parts.push(PEERS_ARTIFACT_SENTENCE)
   return parts.join(" ")
 }

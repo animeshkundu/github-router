@@ -285,6 +285,12 @@ export function piOracleToolReachable(profileId: PiProfileId): boolean {
   return allowlist === undefined || allowlist.has("oracle")
 }
 
+/** Whether the Copilot-served `advisor` MCP tool is callable on this profile. */
+export function piAdvisorToolReachable(profileId: PiProfileId): boolean {
+  const allowlist = piPersonaAllowlist(profileId)
+  return allowlist === undefined || allowlist.has("advisor")
+}
+
 /**
  * Whether this profile has a consultant at all.
  *
@@ -1559,8 +1565,12 @@ function roleDescription(
   // consults oracle. `local` may have no oracle, and the note must not name
   // one then: an advertised target the roster lacks is a wasted turn for
   // whoever follows it.
+  // Canonical one-shot consults are the peers MCP tools; the same-named
+  // subagents stay as bounded, deprecated ALIASES for interactive follow-ups.
+  // Keep naming the alias here: the roster edge still exists and a lead may
+  // have to use it when the MCP tool is not loaded.
   const consultNote = piOracleEnabled(profileId)
-    ? " May consult the oracle subagent when a decision feels risky."
+    ? " May call mcp__gh-router-peers__oracle (or its deprecated oracle subagent alias) when a decision feels risky."
     : ""
   if (role.name === "Explore") {
     return "Fast read-only recon: locate code, answer evidence questions, return compressed context."
@@ -1577,9 +1587,12 @@ function roleDescription(
   }
   // Cheapest family: the advertised description has to match the grant, or
   // the lead reads a leaf into a roster that has an advisor edge behind it.
-  return piAdvisorModel(profileId)
-    ? "Code review and assessment, including reproducing and root-causing a failure. May consult its advisor subagent on uncertainty it cannot settle by evidence."
-    : "Code review and assessment, including reproducing and root-causing a failure."
+  if (piAdvisorModel(profileId) === undefined) {
+    return "Code review and assessment, including reproducing and root-causing a failure."
+  }
+  return piAdvisorToolReachable(profileId)
+    ? "Code review and assessment, including reproducing and root-causing a failure. May call mcp__gh-router-peers__advisor (or its deprecated advisor subagent alias) on uncertainty it cannot settle by evidence."
+    : "Code review and assessment, including reproducing and root-causing a failure. May consult its advisor subagent on uncertainty it cannot settle by evidence."
 }
 
 /**
@@ -1647,6 +1660,7 @@ export function buildPiAgentFiles(
   // once here: it gates both the reviewer's protege edge and the prose that
   // names it, and every surface must agree on whether the role exists.
   const advisor = piAdvisorModel(profileId)
+  const advisorTool = advisor !== undefined && piAdvisorToolReachable(profileId)
   // Same predicate as the digest's `gatheringSteer`: the four profiles whose
   // leads gather for themselves, plus the subagents that gather for them.
   const gatheringSteer = isCheapestFamily(profileId) || isLocalFamily(profileId)
@@ -1778,19 +1792,22 @@ export function buildPiAgentFiles(
         "You have no shell: cite the test commands for the lead to run rather than executing them.",
         "Do not rewrite code outside small, clearly-marked suggestions.",
       );
-      if (advisor) {
+      if (advisorTool) {
         lines.push(
-          "You may consult the `advisor` subagent, the profile's own consultant,",
-          "on the Advisor contract the lead uses: it sees only the brief you write.",
+          "For a single consult call `mcp__gh-router-peers__advisor` (load it with",
+          "`tool_search` if it is not in the tool list yet); it is the canonical one-shot",
+          "consult and sees only the brief you write. The same-named `advisor` subagent",
+          "stays as a bounded, deprecated alias for interactive follow-ups only — do",
+          "not launch it for a single question.",
           "You own the verdict; the advisor is counsel, never authority: it never",
           "approves, vetoes, or decides for you.",
-          "Budget: at most 5 advisor rounds per review — one round is one back-and-forth",
-          "exchange. Spend them only on consequential uncertainty that code, builds, or tests",
-          "cannot settle: a changed assumption, conflicting evidence, an approach that will",
-          "not converge, or a severity call with merge-blocking consequences. Never consult for",
-          "routine verification, progress narration, or completion ritual — run the check",
-          "yourself. State the question, your evidence with file:line citations, the credible",
-          "alternatives, and what evidence would change your verdict. If the advisor disagrees,",
+          "Budget: at most 5 advisor calls per review. Spend them only on consequential",
+          "uncertainty that code, builds, or tests cannot settle: a changed assumption,",
+          "conflicting evidence, an approach that will not converge, or a severity call",
+          "with merge-blocking consequences. Never consult for routine verification,",
+          "progress narration, or completion ritual — run the check yourself. State the",
+          "question, your evidence with file:line citations, the credible alternatives,",
+          "and what evidence would change your verdict. If the advisor disagrees,",
           "evaluate on the merits: adopt what is right with a one-line reason, defend what you",
           "verified with evidence, and record the disagreement in your report. Do not delegate",
           "to any other agent.",
@@ -1833,7 +1850,10 @@ export function buildPiAgentFiles(
       "defaultContext: fresh",
       "---",
       "",
-      "You are an oracle: a second set of eyes, consulted once per question.",
+      "You are the deprecated interactive alias of mcp__gh-router-peers__oracle.",
+      "For a single consult the caller should use that MCP tool instead. This",
+      "subagent remains only for bounded interactive follow-ups on the same question.",
+      "You are a second set of eyes, consulted once per exchange.",
       "You have no tools on purpose. You cannot read the repository, run",
       "anything, or fetch what the caller did not paste in — so do not ask to.",
       "Answer from the context you are given: name the assumptions it rests on,",
@@ -1860,7 +1880,8 @@ export function buildPiAgentFiles(
       "---",
       "name: advisor",
       "description: Advisory plan review for the lead: review the final plan before it is presented. Never executes.",
-      "tools: read, grep, find, ls",
+      // Same contract as Oracle: one-shot advisory consult, no local reads.
+      `tools: ${ORACLE_TOOLS ? ORACLE_TOOLS : '""'}`,
       `model: ${PI_PROVIDER_NAME}/${advisor.model}`,
       `thinking: ${advisor.thinking}`,
       "advertise: true",
@@ -1869,6 +1890,13 @@ export function buildPiAgentFiles(
       "defaultContext: fresh",
       "---",
       "",
+      ...(advisorTool
+        ? [
+            "You are the deprecated interactive alias of mcp__gh-router-peers__advisor.",
+            "For a single consult the caller should use that MCP tool instead. This",
+            "subagent remains only for bounded interactive follow-ups on the same plan.",
+          ]
+        : ["You are a subagent-only advisor: the peers MCP advisor tool is not available on this profile. Use the subagent for a bounded interactive follow-up."]),
       "You review the lead's final plan and give advisory feedback only.",
       "Confirm or challenge approach, scope, and verification steps.",
       "You never implement, and your verdict never substitutes for verification.",
@@ -2034,7 +2062,12 @@ export function buildPiAppendSystem(
   opts: { peers?: boolean; codeTool?: boolean; semanticReady?: boolean; bridge?: boolean } = {},
 ): string {
   const peers = opts.peers !== false;
+  // The ROLE and the TOOL are independent: `cheaplocal` carries an advisor
+  // subagent but its persona allowlist withholds the MCP advisor tool. Keeping
+  // them separate lets the digest preserve the role's consult contract without
+  // pointing the lead at a tool this launch cannot call.
   const advisor = peers ? piAdvisorModel(profileId) : undefined;
+  const advisorTool = advisor !== undefined && piAdvisorToolReachable(profileId);
   // Gathering guidance is for the leads that gather. Balanced/balanced2 send
   // discovery to `Explore` first, so it is deliberately absent there.
   const gatheringSteer = isCheapestFamily(profileId) || isLocalFamily(profileId)
@@ -2064,10 +2097,12 @@ export function buildPiAppendSystem(
     // the peer group both refuse.
     if (oracle) {
       lines.push(
-        `- Ask oracle for a second opinion when the decision itself feels risky.`,
-        advisor
-          ? `- Review the final plan with advisor (advisory) before presenting it.`
-          : `- There is no advisor in this mode: oracle is the only consultant.`,
+        `- Call mcp__gh-router-peers__oracle for a single second opinion when the decision itself feels risky; use the same-named subagent only for a bounded interactive follow-up (deprecated alias).`,
+        advisorTool
+          ? `- Call mcp__gh-router-peers__advisor for a single final-plan review (advisory) before presenting it; use the same-named subagent only for a bounded interactive follow-up (deprecated alias).`
+          : advisor
+            ? `- Consult the advisor subagent for a single final-plan review (advisory) before presenting it; the peers MCP advisor tool is not available in this mode.`
+            : `- There is no advisor in this mode: oracle is the only consultant.`,
         `- Verify, don't vote: consultant verdicts never substitute for running the tests.`,
       )
       // The caller half of the redaction contract. Pi has no mirrored CLAUDE.md
@@ -2096,11 +2131,21 @@ export function buildPiAppendSystem(
     // exist. The full contract rides the digest instead; it is the FRESH
     // variant of the same text the Claude directive uses, which is the
     // property that actually matters: the consult policy cannot drift
-    // between the two front-ends. What does differ is the transport, and it
-    // has to: Pi's `advisor` subagent is `defaultContext: fresh` with a
-    // read-only toolset, so it reads only the brief the lead writes, while
-    // the Claude path forwards a curated transcript view.
-    lines.push("", FRESH_CONSULT_CONTRACT.trimEnd());
+    // between the two front-ends. What differs is the transport: the canonical
+    // MCP tools and the deprecated same-named subagents are both cold-start,
+    // so they read only the brief the lead writes, while the Claude path
+    // forwards a curated transcript view. The tool is preferred for a single
+    // consult; an alias is retained only for a bounded follow-up. On a profile
+    // whose persona allowlist withholds the MCP advisor (e.g. `cheaplocal`),
+    // only the subagent exists: keep the full consult contract but name neither
+    // the unreachable tool nor an alias of it.
+    lines.push(
+      "",
+      advisorTool
+        ? "- Prefer mcp__gh-router-peers__advisor / mcp__gh-router-peers__oracle for a single consult. The same-named subagents are bounded, deprecated aliases retained only for interactive follow-ups."
+        : "- Use the advisor subagent for a single consult: the peers MCP advisor tool is not available in this mode. The oracle has a canonical one-shot MCP tool; its same-named subagent is a bounded, deprecated alias retained only for interactive follow-ups.",
+      FRESH_CONSULT_CONTRACT.trimEnd(),
+    );
   }
   lines.push("", `(${PI_MIN_VERSION_NOTE})`, "");
   return lines.join("\n");
