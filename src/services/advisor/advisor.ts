@@ -626,7 +626,8 @@ export const LOCAL_ADVISOR_TOOL_INSTRUCTIONS = buildCheapestAdvisorToolInstructi
   "a Copilot-served model that sees a curated view of this session",
 )
 
-/** `cheaplocal` lead variant. The consult leaves Copilot, and this launch has
+/** Local-transport lead variant (`local`, `cheaplocal`). The consult leaves
+ *  Copilot, and the launch has
  *  been told nothing about what answers its local endpoint, so the prose names
  *  no model, no window, no effort and no cost: it states only that the
  *  consultant is local and what it is shown. The request asks for the profile's
@@ -635,7 +636,7 @@ export const LOCAL_ADVISOR_TOOL_INSTRUCTIONS = buildCheapestAdvisorToolInstructi
  *  for a redacted brief because its consult leaves Copilot for an endpoint the
  *  proxy knows nothing about — the rule that decides that is the transport,
  *  `consultIsLocalTransport`, which also covers `local`'s Oracle. */
-export const CHEAPLOCAL_ADVISOR_TOOL_INSTRUCTIONS = buildCheapestAdvisorToolInstructions(
+export const LOCAL_CONSULT_ADVISOR_TOOL_INSTRUCTIONS = buildCheapestAdvisorToolInstructions(
   "which sees a curated view of this session",
   "the local model",
   true,
@@ -672,10 +673,10 @@ export const LOCAL_REVIEWER_ADVISOR_TOOL_INSTRUCTIONS =
     "a Copilot-served model that sees the brief you write plus a bounded transcript",
   )
 
-/** `cheaplocal` reviewer variant: local consultant, no identity claim, and the
+/** Local-transport reviewer variant: local consultant, no identity claim, and the
  *  same redaction ask the lead gets — the reviewer writes the brief and reads
  *  secret files into its own transcript just as the lead does. */
-export const CHEAPLOCAL_REVIEWER_ADVISOR_TOOL_INSTRUCTIONS =
+export const LOCAL_CONSULT_REVIEWER_ADVISOR_TOOL_INSTRUCTIONS =
   buildCheapestReviewerAdvisorToolInstructions(
     "which sees the brief you write plus a bounded transcript",
     "the local model",
@@ -1316,14 +1317,15 @@ export function advisorSystemPrompt(
  * Three framings, selected by which side of the consult the profile cannot
  * observe:
  *
- *   - `localProfile` — `-m local2`'s REVIEWER is the model behind the endpoint.
- *     The branch states no fact about that model at all: not a name, not a
+ *   - `localProfile` — a local-family REVIEWER is the model behind the
+ *     endpoint. The branch states no fact about that model at all: not a name, not a
  *     strength or speed comparison, and not a predicted behaviour ("slow to
  *     revise its own conclusions", "holds stale facts"), which is as much an
  *     unverifiable claim as the name would be.
- *   - `localConsult` — `-m cheaplocal`'s CONSULTANT is. The reviewer itself is
- *     the known Luna, so every fact about it stays, while anything that would
- *     describe or rank the consultant ("senior mentor", "weaker, faster",
+ *   - `localConsult` — the CONSULTANT is served by the local endpoint. On
+ *     `cheaplocal` the reviewer itself is the known Luna, so every fact about
+ *     it stays, while anything that would describe or rank the consultant
+ *     ("senior mentor", "weaker, faster",
  *     "frontier knowledge") goes: those were calibrated against a catalog model
  *     and may be false of whatever answers the operator's endpoint.
  *   - neither — both models are Copilot-served and can be named.
@@ -1379,16 +1381,19 @@ function reviewerMentorClause(localProfile: boolean, localConsult = false): stri
  * Three framings, selected by which side of the consult the profile cannot
  * observe:
  *
- *   - `localProfile` — `-m local2`'s LEAD is the unknown model, so the branch
- *     drops its name and every speed, cost, and capability claim about it.
+ *   - `localProfile` — a local-family LEAD answers from an endpoint whose
+ *     model the proxy does not describe, so the branch drops its name and
+ *     every speed, cost, and capability claim about it.
  *     "Expect it to be slow to revise" and "treat stale facts as likely" were
  *     the same kind of unverifiable claim as a model name, just phrased as
  *     guidance; a local endpoint may be serving a model that is quick to
  *     revise and current, and the Advisor would then be told to overrule
  *     correct knowledge.
- *   - `localConsult` — `-m cheaplocal`'s CONSULTANT is the unknown one. Luna is
- *     the lead either way, so her name and failure modes are facts and stay.
- *     What goes is the comparison: "a faster, cheaper lead model" and
+ *   - `localConsult` — the CONSULTANT is served by an endpoint the proxy does
+ *     not describe. On `cheaplocal` Luna is the lead, so her name and failure
+ *     modes are facts and stay; on `local` the first branch already dropped
+ *     the lead's identity. What goes in both is the comparison: "a faster,
+ *     cheaper lead model" and
  *     "options Luna is less equipped to weigh" both describe the consultant as
  *     slower, pricier, and better equipped, and "frontier facts" claims it has
  *     frontier knowledge. None of those are knowable here.
@@ -1558,9 +1563,10 @@ async function runAdvisor(
     reviewerProfile,
     cheapestProfile,
     localProfile,
-    // A cheaplocal consult names its advisee (the known Luna) but must not
-    // describe the consultant, so it takes the third clause framing rather
-    // than the `localProfile` one, which strips the advisee instead.
+    // A local-consult request (`local` / `cheaplocal`) names its advisee where
+    // one is known but must not describe the consultant, so it takes the third
+    // clause framing rather than the `localProfile` one, which strips the
+    // advisee instead. On `local` both flags are set; that case is handled.
     advisorLocalEgress !== undefined,
   )
 
@@ -2122,7 +2128,7 @@ export function buildAdvisorStream(opts: {
    *  the mentor system prompt instead of the lead consultant prompt, keeping
    *  the 200K transcript cap via `advisorCheapProfile`. */
   advisorReviewerProfile?: boolean
-  /** True only for the `-m local2` lead and its reviewer. Keeps the curated
+  /** Set for both local-family leads and reviewers. Keeps the curated
    *  protégé consult but swaps the system-prompt clauses that name and grade
    *  the caller's model: the profile cannot observe which model answers its
    *  local endpoint, so it may not be described as fast, cheap, or weak. */
@@ -2159,10 +2165,10 @@ export function buildAdvisorStream(opts: {
   localEgress?: LocalMessagesEgress
 
   /**
-   * Where the ADVISOR consult goes, when it is not Copilot. Only `-m cheaplocal`
-   * passes it. Distinct from `localEgress` above, which is the LEAD's egress:
-   * that profile keeps its entire main loop on Copilot and moves only this
-   * consult, so the two are never both set by the same launch.
+   * Where the ADVISOR consult goes, when it is not Copilot. Both local-endpoint
+   * profiles pass it. Distinct from `localEgress` above, which is the LEAD's
+   * egress: `cheaplocal` keeps its main loop on Copilot, while `local` sets
+   * both because its lead and its consults share one endpoint.
    */
   advisorLocalEgress?: LocalMessagesEgress
 }): ReadableStream<Uint8Array> {

@@ -728,8 +728,9 @@ export function buildPeerAwarenessSnippet(opts: {
     const isCheapest = isCheapestFamily(opts.profile)
     const isBalanced = isBalancedFamily(opts.profile)
     const isLocal = isLocalFamily(opts.profile)
-    // `local` is Advisor-free; only `local2` carries one. Balanced has none.
-    const hasAdvisor = !isBalanced && !(isLocal && opts.profile !== "local2")
+    // Every pinned profile here except the balanced family carries an Advisor;
+    // local's and local2's differ only by transport.
+    const hasAdvisor = !isBalanced
     // Every profile has an Oracle, including both local ones: `local` consults
     // the endpoint its lead already uses (`consultTransport: "local"`) and
     // `local2` bills a Copilot consult. The egress policy is about Copilot
@@ -792,8 +793,8 @@ export function buildPeerAwarenessSnippet(opts: {
     // with a Plan role explicitly push parallel Explore, Plan-first
     // architecture, General-Purpose execution, and reviewer verification.
     // Only profiles carrying an Advisor close the plan with an Advisor review;
-    // `local` is Advisor-free, so the cheapest sentence is emitted with that
-    // clause removed rather than naming a tool the session cannot reach.
+    // every local profile carries one, so the cheapest-shaped sentence keeps
+    // that clause on both members of the family.
     const rosterAdvisorStep = hasAdvisor
       ? ", and review the final plan with the Advisor before presenting it to the user"
       : ""
@@ -816,13 +817,14 @@ export function buildPeerAwarenessSnippet(opts: {
     const escalationOpener = isLocal
       ? `This is the ${profileLabel} launch profile. Verify claims against real evidence first: settle factual claims with `
       : `This is the ${profileLabel} launch profile. Funnel unknowns cheapest-first: settle factual claims with `
-    // `local` carries neither consultant, so the sentence that names Oracle is
-    // omitted rather than pointed at a tool the session cannot reach.
+    // An Oracle-free launch omits the sentence that names Oracle rather than
+    // pointing at a tool the session cannot reach. Both local profiles carry
+    // Oracle, so this branch never applies to them.
     const escalationOracle = hasOracle
       ? ` \`mcp__${fastPeersKey}__oracle\` is ${oracleDescriptor}, a second opinion for precise, self-contained architectural/spec trade-offs that search and \`Explore\` cannot settle, available to the lead; \`reviewer\` and other subagents cannot call Oracle.`
       : ""
-    // The cheapest family and `local2` grant `reviewer` a capped Advisor (at
-    // most 5 rounds per review), so "lead-only" is false on those launches.
+    // The cheapest family and both local profiles grant `reviewer` a capped
+    // Advisor (at most 5 rounds per review), so "lead-only" is false on them.
     const advisorReviewerGranted = hasAdvisor && (isCheapest || isLocal)
     const advisorSoundboard = advisorReviewerGranted
       ? "Advisor is an optional, non-binding, transcript-aware sounding board available to the lead and `reviewer` (at most 5 rounds per review) for trajectory guidance, framing checks, or conflicting signals (direction, not dictation), not routine progress, waiting, verification, or completion."
@@ -856,9 +858,9 @@ export function buildPeerAwarenessSnippet(opts: {
       : isCheap
         ? " The lead runs at 200K on `-m cheap` (1M on `-m cheap1m`) and every subagent runs at 200K — prefer targeted reads over full file reads."
         : ""
-    // The header names the section's capabilities. `local` carries neither a
-    // peer group nor an Advisor, so neither title fits it; balanced keeps the
-    // shared title by long-standing choice, with the Advisor prose removed
+    // The header names the section's capabilities. `local` now carries both a
+    // peer group and an Advisor, so the shared title fits it; balanced keeps
+    // that title by long-standing choice, with the Advisor prose removed
     // instead.
     const sectionTitle =
       isLocal && !hasOracle
@@ -1077,15 +1079,16 @@ export function buildPeerAwarenessSummary(opts: {
     const isCheapest = isCheapestFamily(opts.profile)
     const isBalanced = isBalancedFamily(opts.profile)
     const isLocal = isLocalFamily(opts.profile)
-    // `local` is Advisor-free; only `local2` carries one. Balanced has none.
-    const hasAdvisor = !isBalanced && !(isLocal && opts.profile !== "local2")
+    // Every pinned profile here except the balanced family carries an Advisor;
+    // local's and local2's differ only by transport.
+    const hasAdvisor = !isBalanced
     // Every profile has an Oracle, including both local ones: `local` consults
     // the endpoint its lead already uses (`consultTransport: "local"`) and
     // `local2` bills a Copilot consult. The egress policy is about Copilot
     // MODELS, not about consultants, so presence is not a per-family question.
     const hasOracle = true
-    // The cheapest family and `local2` grant `reviewer` a capped Advisor (at
-    // most 5 rounds per review), so "lead-only" is false on those launches.
+    // The cheapest family and both local profiles grant `reviewer` a capped
+    // Advisor (at most 5 rounds per review), so "lead-only" is false on them.
     const advisorReviewerGranted = hasAdvisor && (isCheapest || isLocal)
     const profileLabel =
       isCheapest || isBalanced || isLocal
@@ -1133,9 +1136,8 @@ export function buildPeerAwarenessSummary(opts: {
     // (no Plan role).
     const balancedRosterLine = `${profileLabel} launch profile. The lead owns planning, implementation, and verification by default. Task roster: \`Explore\` (targeted breadth when search is insufficient), \`General-Purpose\` (delegate FREELY for multi-step work), \`reviewer\` (invoke ONLY when genuinely behavior-changing, cross-boundary, or risk-sensitive). Verify claims with concrete repository evidence and tests before declaring done.`
     // Balanced exposes Oracle but no Advisor: its peer line names Oracle as a
-    // second opinion and omits Advisor. `local` carries neither, so its peer
-    // line opens on search. Neither has a Plan role, so Oracle is lead-only
-    // there.
+    // second opinion and omits Advisor. Every other pinned profile here carries
+    // both, so only balanced's peer line opens on search.
     const summaryOracle = hasOracle
       ? `\`mcp__${key("peers")}__oracle\` is ${oracleDescriptor}, a second opinion for precise, self-contained architectural/spec trade-offs that search and \`Explore\` cannot settle, for the lead.${astraClause} `
       : ""

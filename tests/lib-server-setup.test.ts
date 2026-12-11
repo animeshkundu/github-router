@@ -963,6 +963,41 @@ describe("getClaudeCodeEnvVars", () => {
   })
 })
 
+describe("local launch Advisor env", () => {
+  test("the local profile enables the experimental Advisor tool", () => {
+    const prior = process.env.CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL
+    const disabled = process.env.CLAUDE_CODE_DISABLE_ADVISOR_TOOL
+    delete process.env.CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL
+    delete process.env.CLAUDE_CODE_DISABLE_ADVISOR_TOOL
+    try {
+      const vars = getClaudeCodeEnvVars("http://127.0.0.1:8787", "opus", "local")
+      expect(vars.CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL).toBe("1")
+      expect(vars).not.toHaveProperty("CLAUDE_CODE_DISABLE_ADVISOR_TOOL")
+    } finally {
+      if (prior === undefined) delete process.env.CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL
+      else process.env.CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL = prior
+      if (disabled === undefined) delete process.env.CLAUDE_CODE_DISABLE_ADVISOR_TOOL
+      else process.env.CLAUDE_CODE_DISABLE_ADVISOR_TOOL = disabled
+    }
+  })
+
+  test("an operator-set disable survives a local launch", () => {
+    const prior = process.env.CLAUDE_CODE_DISABLE_ADVISOR_TOOL
+    process.env.CLAUDE_CODE_DISABLE_ADVISOR_TOOL = "1"
+    try {
+      const vars = getClaudeCodeEnvVars("http://127.0.0.1:8787", "opus", "local")
+      // The proxy does not re-emit the operator's disable: it stays in the
+      // parent env, and Claude Code's own DISABLE-before-ENABLE ordering
+      // wins over the experimental enable we inject.
+      expect(vars.CLAUDE_CODE_DISABLE_ADVISOR_TOOL).toBeUndefined()
+      expect(process.env.CLAUDE_CODE_DISABLE_ADVISOR_TOOL).toBe("1")
+    } finally {
+      if (prior === undefined) delete process.env.CLAUDE_CODE_DISABLE_ADVISOR_TOOL
+      else process.env.CLAUDE_CODE_DISABLE_ADVISOR_TOOL = prior
+    }
+  })
+})
+
 const EXPERIMENTAL_ENABLES = [
   "CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL",
   "CLAUDE_CODE_FORK_SUBAGENT",

@@ -11,7 +11,7 @@ identities named below:
 | `cheapest2` | `gpt-6-luna` / max, 272K tier window | Explore (Luna/high), General-Purpose (Luna/max), reviewer (Luna/max, protege of the Advisor); no Plan | Sol 6.2/high Advisor (plan review + capped reviewer rounds), Sol 6.2/high Oracle |
 | `balanced` | `gpt-5.6-sol` / medium, 272K tier window | Explore (Luna/high), General-Purpose (Luna/max), reviewer (Sol 5.6/high, may delegate Explore); no Plan | Grok 4.6/medium Oracle only — **advisor-free by design** |
 | `balanced2` | `gpt-6.2-sol` / medium, 272K tier window | Explore (Luna/high), General-Purpose (Luna/max), reviewer (Sol 6.2/high, may delegate Explore); no Plan | Grok 4.7/medium Oracle only — **advisor-free by design** |
-| `local` | `opus` on the local server, 272K Pi window (200K for the Claude client) | Explore (`haiku`/high), General-Purpose (`sonnet`/max), reviewer (`opus`/max); no Plan | `opus`/`max` Oracle on the local server, with no Advisor. The browser page compressor is the one Copilot-model exception, shared with `local2`; web search rides Copilot's MCP endpoint without a model |
+| `local` | `opus` on the local server, 272K Pi window (200K for the Claude client) | Explore (`haiku`/high), General-Purpose (`sonnet`/max), reviewer (`opus`/max); no Plan | `advisor`/high Advisor and `oracle`/high Oracle on the local server (plan review + capped reviewer rounds). The browser page compressor is the one Copilot-model exception, shared with `local2`; web search rides Copilot's MCP endpoint without a model |
 | `local2` | `opus` on the local server, 272K Pi window (200K for the Claude client) | Explore (`haiku`/high), General-Purpose (`sonnet`/max), reviewer (`opus`/max); no Plan | Sol 6.2/high Advisor (plan review + capped reviewer rounds), Sol 6.2/high Oracle |
 
 Both `-2` profiles inherit everything else from their base: the delegation
@@ -56,18 +56,19 @@ On the Pi side that means these concrete differences from a Copilot profile:
 - The provider's `api` is `anthropic-messages` (every Copilot-served row —
   `local2`'s Oracle and Advisor — is pinned back to `openai-responses`, so
   the two never mix). `local` has no Copilot-served row at all: it runs the
-  lead, every native role, and its Oracle on the local endpoint.
+  lead, every native role, and both MCP consults — `advisor` and `oracle` —
+  on the local endpoint.
 - The provider's `baseUrl` is the proxy ORIGIN, not `<proxy>/v1`: Pi's
   bundled Anthropic client POSTs `{baseUrl}/v1/messages`, so the `/v1` root
   produced `/v1/v1/messages` and a proxy 404 (measured against the installed
   Pi bundle). Each Copilot-served row overrides `baseUrl` back to
   `<proxy>/v1`, which is what the OpenAI client's `{baseUrl}/responses`
   expects. Non-local providers keep the `/v1` root.
-- Each tier row carries a per-model `x-claude-code-session-id` header
+- Each local row carries a per-model `x-claude-code-session-id` header
   (`state.sessionId`), so every Pi request names the same session the
   Claude path forwards verbatim from the client. The profile assumes nothing
   about what the local endpoint does with it.
-- Each tier row also carries `X-GH-Router-Launch-Secret`, the same value
+- Each local row also carries `X-GH-Router-Launch-Secret`, the same value
   `/mcp` registration holds. The proxy keys its local routing off the launch
   bound to that header; a request without it is treated as unbound BYO
   traffic and goes to Copilot, where the bare `opus` id does not exist (the
@@ -75,7 +76,7 @@ On the Pi side that means these concrete differences from a Copilot profile:
   Claude Code gets the header through `ANTHROPIC_CUSTOM_HEADERS`; Pi has no
   such channel, so `models.json` is it. Copilot-served rows deliberately
   never carry it, or their own ids would be routed to the local server.
-- Tier rows are the bare ids `opus` / `sonnet` / `haiku` at a **272K**
+- Local rows are the three tiers `opus` / `sonnet` / `haiku` plus the two opaque consult ids `advisor` / `oracle`, all at a **272K**
   `contextWindow` (`PI_LOCAL_CONTEXT_TOKENS`), with no `cost` and no
   `thinkingLevelMap`: a local id has no catalog entry to derive either from,
   and the server's effort ladder is unknown, so both are omitted rather than
@@ -89,10 +90,10 @@ On the Pi side that means these concrete differences from a Copilot profile:
   clients report two windows because they are two windows. The window, the
   compaction reserve and the thinking budget move **together** — see
   [Native compaction stays authoritative](#how-it-cooperates-with-pi).
-- `local` still has its Oracle: the MCP tool runs on the local `opus` tier at
-  `max` effort, the same role the lead uses. It exposes no Advisor — the one
-  consultant this profile does not have — so no advisor sentence in the digest.
-  No profile emits an `oracle` or `advisor` agent file any more, so the bundled
+- `local` carries both MCP consults: the tools run at `high` effort under the
+  opaque `advisor` and `oracle` ids on the local endpoint. Both consultant
+  sentences appear in the digest. No profile emits an `oracle` or `advisor`
+  agent file any more, so the bundled
   `oracle` (which carries `aliases: advisor`, read tools, and a forked context)
   is disabled with `subagents.agentOverrides.oracle` on every profile.
 - `workers` is not published on either local profile, because a worker
@@ -109,7 +110,7 @@ for the full contract.
 
 The consults are the MCP tools `mcp__gh-router-peers__oracle` and
 `mcp__gh-router-peers__advisor` (the latter on `cheapest`, `cheapest2`,
-`local2`, and `cheaplocal`); each takes `{query, context}`, runs exactly one
+`local`, `local2`, and `cheaplocal`); each takes `{query, context}`, runs exactly one
 dispatch, and has no tools, images, or continuation. They are the ONLY consult
 surface: there is no `oracle` and no `advisor` subagent on any profile, and the
 bundled `oracle` is disabled in settings so it cannot be launched by name
@@ -243,7 +244,7 @@ set matches what Claude publishes for the same flags:
 
 | Group | Emitted when | Key |
 |---|---|---|
-| `peers` | `--peers` (default on) | `gh-router-peers` — exposes `oracle` on every profile (local transport on `local`); `advisor` only on `cheapest`, `cheapest2`, and `local2` |
+| `peers` | `--peers` (default on) | `gh-router-peers` — exposes `oracle` on every profile (local transport on `local`); `advisor` on `cheapest`, `cheapest2`, `local`, `local2`, and `cheaplocal` |
 | `search` | always | `gh-router-search` |
 | `workers` | the browse agent's model resolves, on a non-local profile | `gh-router-workers` |
 | `browser` | `--browse` and a supported browser is installed | `gh-router-browser` |

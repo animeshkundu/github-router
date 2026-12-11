@@ -35,6 +35,7 @@ import {
   CHEAPEST_CONSULT_CONTRACT,
   CHEAPEST_CONSULT_CONTRACT_POINTER,
   FRESH_CONSULT_CONTRACT,
+  FRESH_LOCAL_CONSULT_CONTRACT,
 } from "~/lib/claude-md-injection"
 import type { ModelsResponse } from "~/services/copilot/get-models"
 
@@ -131,12 +132,25 @@ describe("MCP one-shot advisor parity", () => {
     }
   })
 
+  test("local Pi routes both consults through the native MCP tools", () => {
+    expect(profileDescriptor("local").personaAllowlist).toEqual(new Set(["oracle", "advisor"]))
+    const digest = buildPiAppendSystem("local", { codeTool: true })
+    expect(digest).toContain("mcp__gh-router-peers__advisor")
+    expect(digest).toContain("mcp__gh-router-peers__oracle")
+    expect(digest).toContain(FRESH_LOCAL_CONSULT_CONTRACT.trimEnd())
+    expect(digest).toContain("Replace every credential, token, key, password")
+    expect(digest).not.toContain("each costs real time and money")
+    expect(buildPiAgentFiles("local")["agents/reviewer.md"]).toContain(
+      "mcp__gh-router-peers__advisor",
+    )
+  })
+
   test("the persona allowlist names advisor exactly where the profile serves one", () => {
     // `cheaplocal` is included: its Advisor moved onto the local endpoint, so
     // the allow-list names a consultant the profile genuinely serves. Before
     // that egress existed the entry would have advertised a Copilot tool with
     // no Copilot model behind it.
-    for (const profileId of ["cheapest", "cheapest2", "local2", "cheaplocal"] as const) {
+    for (const profileId of ["cheapest", "cheapest2", "local", "local2", "cheaplocal"] as const) {
       expect(profileDescriptor(profileId).personaAllowlist?.has("advisor")).toBe(true)
     }
     for (const profileId of [
@@ -146,7 +160,6 @@ describe("MCP one-shot advisor parity", () => {
       "cheap1m",
       "balanced",
       "balanced2",
-      "local",
       "max",
     ] as const) {
       expect(profileDescriptor(profileId).personaAllowlist?.has("advisor")).not.toBe(true)

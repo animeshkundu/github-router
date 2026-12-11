@@ -35,7 +35,10 @@ import {
   PI_LOCAL_THINKING_BUDGETS,
   PI_PROFILE_CONTEXT_TOKENS,
 } from "~/lib/pi-models-settings"
-import { FRESH_CONSULT_CONTRACT } from "~/lib/claude-md-injection"
+import {
+  FRESH_CONSULT_CONTRACT,
+  FRESH_LOCAL_CONSULT_CONTRACT,
+} from "~/lib/claude-md-injection"
 import { LOCAL_PROFILE_LEAD_CONTEXT_TOKENS } from "~/lib/local-profile-contract"
 import { EFFORT_ORDER } from "~/lib/reasoning-effort"
 import { piTierThresholdFor } from "~/lib/pi-tier-windows"
@@ -112,7 +115,7 @@ describe("pi balanced profile", () => {
   })
 
   test("MCP advisor prose follows the persona allowlist, not just the role", () => {
-    for (const profileId of ["cheapest", "cheapest2", "local2"] as const) {
+    for (const profileId of ["cheapest", "cheapest2", "local", "local2"] as const) {
       expect(piAdvisorModel(profileId)).toBeDefined()
       expect(piAdvisorToolReachable(profileId)).toBe(true)
       const files = buildPiAgentFiles(profileId)
@@ -121,9 +124,15 @@ describe("pi balanced profile", () => {
       expect(digest).toContain("mcp__gh-router-peers__advisor")
       // The full consult policy still rides the digest on every
       // advisor-bearing profile, not a pointer to a file Pi never writes.
-      expect(digest).toContain(FRESH_CONSULT_CONTRACT.trimEnd())
+      const expected = ["local"].includes(profileId)
+        ? FRESH_LOCAL_CONSULT_CONTRACT
+        : FRESH_CONSULT_CONTRACT
+      expect(digest).toContain(expected.trimEnd())
+      if (profileId === "local") {
+        expect(digest).not.toContain("each costs real time and money")
+      }
     }
-    for (const profileId of ["balanced", "balanced2", "local"] as const) {
+    for (const profileId of ["balanced", "balanced2"] as const) {
       expect(piAdvisorToolReachable(profileId)).toBe(false)
       const files = buildPiAgentFiles(profileId)
       for (const content of Object.values(files)) {
@@ -141,8 +150,8 @@ describe("pi balanced profile", () => {
     // Pi can actually launch either names the MCP advisor or says there is
     // none.
     expect(buildPiAppendSystem("balanced")).toContain("There is no advisor")
-    expect(buildPiAppendSystem("local")).toContain("There is no advisor")
-    for (const profileId of ["balanced", "balanced2", "local"] as const) {
+    expect(buildPiAppendSystem("local")).not.toContain("There is no advisor")
+    for (const profileId of ["balanced", "balanced2"] as const) {
       expect(piAdvisorModel(profileId)).toBeUndefined()
     }
   })
@@ -306,6 +315,23 @@ describe("pi models.json local profiles", () => {
       // proxy answered 404.
       expect(provider.baseUrl).toBe("http://127.0.0.1:8787")
       const rows = Object.fromEntries(provider.models.map((m) => [m.id, m]))
+      // Lead and native tiers carry one session key. `local` adds the two
+      // opaque consult ids to the same local transport; `local2`'s Sol
+      // consults stay Copilot-served and have no local row.
+      const sessionHeaders = {
+        "x-claude-code-session-id": SESSION,
+        "X-GH-Router-Launch-Secret": LAUNCH_SECRET,
+      }
+      for (const id of ["haiku", "opus", "sonnet"]) {
+        expect(rows[id]?.headers).toEqual(sessionHeaders)
+      }
+      if (profile === "local") {
+        expect(rows.advisor?.headers).toEqual(sessionHeaders)
+        expect(rows.oracle?.headers).toEqual(sessionHeaders)
+      } else {
+        expect(rows.advisor).toBeUndefined()
+        expect(rows.oracle).toBeUndefined()
+      }
       for (const id of ["opus", "sonnet", "haiku"]) {
         const row = rows[id]
         expect(row).toBeDefined()
@@ -390,11 +416,24 @@ describe("pi models.json local profiles", () => {
       serverUrl: "http://127.0.0.1:8787",
       profileId: "local",
     })
-    // No Copilot-served row at all: `local` may bill no Copilot model, so the
-    // only rows are the tier ids the local endpoint answers.
+    // No Copilot-served row at all: `local` may bill no Copilot model. The
+    // three tier ids plus the two opaque consult ids are all answered by the
+    // local endpoint. `enabledModels` must list exactly those rows: a
+    // consult id missing from the picker cannot be selected in Pi.
+    const expectedIds = ["advisor", "haiku", "opus", "oracle", "sonnet"]
     expect(
       json.providers["gh-router"].models.map((m) => m.id).sort(),
-    ).toEqual(["haiku", "opus", "sonnet"])
+    ).toEqual(expectedIds)
+    expect(
+      buildPiSettingsJson({ profileId: "local", searchEnabled: true, browseEnabled: true })
+        .enabledModels.map((id) => id.replace(/^gh-router\//, ""))
+        .sort(),
+    ).toEqual(expectedIds)
+    // Both opaque ids carry the same rank as the wire effort, even though
+    // they are absent from the catalog table the other tiers read.
+    const localSettings = buildPiSettingsJson({ profileId: "local", searchEnabled: true, browseEnabled: true })
+    expect(localSettings.modelThinkingLevels?.["gh-router/advisor"]).toBe("high")
+    expect(localSettings.modelThinkingLevels?.["gh-router/oracle"]).toBe("high")
 
     expect(piLeadModel("local")).toBe("opus")
     expect(piNativeRoles("local").map((r) => `${r.name}:${r.model}`)).toEqual([
@@ -402,26 +441,23 @@ describe("pi models.json local profiles", () => {
       "General-Purpose:sonnet",
       "reviewer:opus",
     ])
-    expect(piAdvisorModel("local")).toBeUndefined()
+    expect(piAdvisorModel("local")).toEqual({
+      model: "advisor",
+      thinking: "high",
+    })
     expect(piAdvisorModel("local2")).toEqual({
       model: "gpt-6.2-sol",
       thinking: "high",
     })
-    // The consultant EXISTS but is pinned to the local lead tier: an oracle
-    // that runs on `opus` bills the local endpoint, so the zero-Copilot
-    // invariant holds while the role stays available. Pointing it at a
-    // Copilot slug here would be the violation, not the role itself.
+    // Both consult ids are opaque endpoint ids, not lead-tier aliases: an
+    // Oracle pinned to `opus` would collapse the two roles onto one wire id.
     expect(piOracleEnabled("local")).toBe(true)
-    expect(piOracleModel("local")).toBe("opus")
-    // `max` is the effort the local wire actually sends: it is the value
-    // `LOCAL_PROFILE_CONTRACT.oracleEffort` declares and the value the Oracle
-    // path passes into `sendLocalMessages` as `output_config.effort`. The
-    // frontmatter used to declare `high` while the request carried `max`, so one
-    // role was described two ways. Pi's own clamp still lands `max` on `high`
-    // for a models.json row with no `thinkingLevelMap`
-    // (`clampThinkingLevel`, agent-session.js:19), so nothing about the
-    // effective turn changes; the declaration stops contradicting the request.
-    expect(piOracleThinking("local")).toBe("max")
+    expect(piOracleModel("local")).toBe("oracle")
+    // Both frontmatter declarations match the wire: the local contract's
+    // consult effort is the value passed through `sendLocalMessages` as
+    // `output_config.effort`. No clamping is needed, so the declaration and
+    // the request cannot disagree.
+    expect(piOracleThinking("local")).toBe("high")
     // `local2` keeps the contracted Copilot consultant.
     expect(piOracleEnabled("local2")).toBe(true)
     expect(piOracleModel("local2")).toBe("gpt-6.2-sol")
@@ -1075,7 +1111,7 @@ describe("pi compaction derivation", () => {
       for (const variant of [undefined, [], catalog]) {
         const s = derivePiCompactionSettings(
           variant as Parameters<typeof derivePiCompactionSettings>[0],
-          ["opus", "sonnet", "haiku"],
+          ["opus", "sonnet", "haiku", "advisor", "oracle"],
           profileId,
         )
         expect(s.reserveTokens).toBe(PI_LOCAL_COMPACTION_RESERVE_TOKENS)

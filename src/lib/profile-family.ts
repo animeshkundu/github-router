@@ -191,19 +191,6 @@ export function consultBriefGateApplies(
 }
 
 /**
- * The `local2` contract including its Advisor block.
- *
- * A dedicated accessor rather than a widening of `localContractFor`: the base
- * local contract has NO advisor fields at the type level (Advisor-free by
- * design), so reading `localContractFor(id).advisorModel` is a type error on
- * the union. Every advisor site therefore has to name `local2` to reach this
- * function — which is exactly the property the contract's doc asks for.
- */
-export function local2AdvisorContract(): typeof LOCAL2_PROFILE_CONTRACT {
-  return LOCAL2_PROFILE_CONTRACT
-}
-
-/**
  * Human-readable model name for prose and descriptors. These strings reach
  * the model's own instructions and the user's terminal, so they are spelled
  * out rather than derived: "GPT-6.1 Sol" is not mechanical from the slug, and

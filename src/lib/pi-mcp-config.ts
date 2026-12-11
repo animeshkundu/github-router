@@ -261,9 +261,10 @@ export function resolvePiSurfaces(opts: {
   }
 
   if (opts.peersEnabled) {
-    // `local` registers an empty persona allow-list and keeps the group for
-    // the artifact tools, so the description follows the allow-list and the
-    // group is published only when it will hold at least one tool.
+    // Each profile's allow-list decides which personas the group advertises;
+    // `local` and `local2` name only the two consults they serve, and a group
+    // with nothing left is not published. The description follows the same
+    // list the MCP handler enforces.
     push("peers", peersGroupDescription(descriptor.personaAllowlist, opts.artifactToolsAvailable))
   }
   push("search")

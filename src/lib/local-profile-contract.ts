@@ -7,7 +7,9 @@
  * server itself resolves (`opus` / `sonnet` / `haiku`) rather than catalog
  * slugs. Nothing here assumes which stack is serving them, what else its model
  * list contains, or that any capability beyond "Claude Code works with it" is
- * present.
+ * present. The two consultants carry their own opaque ids (`advisor` /
+ * `oracle`) and are likewise described by transport only, never by an inferred
+ * backend model.
  *
  * Everything that is NOT a model identity is inherited from
  * `CHEAPEST_PROFILE_CONTRACT` by reference rather than copied: the roster
@@ -17,20 +19,18 @@
  * construction and cannot drift one file away from the prose that describes it.
  *
  * Declared deltas only:
- *   - `models` / `nativeModels` — the local tier ids.
- *   - `oracleModel` — the LEAD tier (`opus`), and `consultTransport: "local"`.
- *     The Oracle is a consult the lead makes, and on this profile it is a consult
- *     of the SAME endpoint the lead already talks to: `local` may bill no Copilot
- *     model at all, so pinning its consultant to a Copilot slug (which is what
- *     `local2` still does) would make the role unavailable by construction. The
- *     transport field is what every consumer branches on, so the one local
- *     profile whose consult is billed keeps `"copilot"` while this one does not.
+ *   - `models` / `nativeModels` — the local tier ids, plus the two consultant
+ *     ids the local endpoint publishes.
+ *   - `oracleModel` / `advisorModel` — the consult ids, and
+ *     `consultTransport: "local"`. Both consults go to the SAME endpoint the
+ *     lead already talks to: `local` may bill no Copilot model at all. `local2`
+ *     overrides all of it back to its billed Copilot slug; the transport field
+ *     is what every consumer branches on, so the two profiles differ by
+ *     transport rather than by whether a consultant exists.
  *   - NO `leadEffort`. The launcher seeds `CLAUDE_CODE_EFFORT_LEVEL` for the
  *     cheapest family, and we know nothing about the local server's effort
  *     ladder, so the client's own picker decides. The type-level absence is
  *     what stops a future edit from seeding one by accident.
- *   - NO advisor fields on `local`: that profile is Advisor-free by design,
- *     exactly like `balanced`. `local2` adds them back.
  */
 
 import {
@@ -45,6 +45,7 @@ import {
   type CheapestProfileNativeAgentName,
 } from "./cheapest-profile-contract"
 import { CHEAPEST2_SOL_MODEL } from "./cheapest2-profile-contract"
+import { LOCAL_CONSULT_MODELS } from "./local-consult-models"
 import { LOCAL_CONSULT_EFFORT } from "./local-egress-constants"
 
 /**
@@ -65,17 +66,21 @@ export const LOCAL_PROFILE_MODELS = Object.freeze({
   "General-Purpose": LOCAL_PROFILE_TIER_MODELS.sonnet,
   reviewer: LOCAL_PROFILE_TIER_MODELS.opus,
   /**
-   * The lead tier: a local consult of the endpoint the lead already uses.
+   * A local consult of the endpoint the lead already uses, under the id that
+   * endpoint publishes for the Oracle role. It is deliberately no longer the
+   * lead tier id: the two roles are different consult slots even though the
+   * proxy knows nothing about what answers behind either one.
    *
    * This is the one place where the "an oracle is a Copilot consult" default is
    * deliberately not taken. `local` may bill no Copilot model at all, so a
    * Copilot-served Oracle would not be an expensive consultant — it would be an
    * unreachable role, and the launch would advertise a tool whose every call is
-   * refused by the egress policy. `local2` keeps the inherited Copilot slug
+   * refused by the egress policy. `local2` keeps a Copilot slug
    * (see `LOCAL2_PROFILE_CONTRACT`), which is what makes the two profiles
    * differ by transport rather than by tier name.
    */
-  oracle: LOCAL_PROFILE_TIER_MODELS.opus,
+  oracle: LOCAL_CONSULT_MODELS.oracle,
+  advisor: LOCAL_CONSULT_MODELS.advisor,
 } as const)
 
 export const LOCAL_PROFILE_NATIVE_AGENT_NAMES = CHEAPEST_PROFILE_NATIVE_AGENT_NAMES
@@ -114,12 +119,29 @@ export const LOCAL_PROFILE_ORACLE_MODEL = LOCAL_PROFILE_MODELS.oracle
  * all read from it (the Oracle path passes `oracleEffort` straight into
  * `sendLocalMessages`).
  *
- * Three surfaces used to disagree about one role: the contract and the Pi agent
+ * Three surfaces once disagreed about one role: the contract and the Pi agent
  * file said `high` while `sendLocalMessages` wrote its own constant `max`, so a
  * descriptor, a frontmatter and a request body described three different
- * consults and no code path could notice.
+ * consults and no code path could notice. That is history now — all three read
+ * this declaration, which is `high`.
  */
 export const LOCAL_PROFILE_ORACLE_EFFORT = LOCAL_CONSULT_EFFORT
+
+/**
+ * The Advisor on `local`: the same opaque id the endpoint publishes, at the
+ * same declared effort as the Oracle. The client label is also `advisor` — a
+ * name Claude Code does not resolve through its own alias registry, so it
+ * reaches the native Advisor tool's `model` field verbatim and satisfies the
+ * strict client-drift check.
+ *
+ * No context/transcript budgets are declared here. Nothing reads them for a
+ * local consult: the curated transcript budget comes from
+ * `resolveCheapestAdvisorTranscriptTokens()` and the window from the shared
+ * `subagentContextTokens`. Declaring them would be dead configuration.
+ */
+export const LOCAL_PROFILE_ADVISOR_MODEL = LOCAL_CONSULT_MODELS.advisor
+export const LOCAL_PROFILE_ADVISOR_CLIENT_MODEL = "advisor" as const
+export const LOCAL_PROFILE_ADVISOR_EFFORT = LOCAL_CONSULT_EFFORT
 
 export const LOCAL_PROFILE_SYNTHESIZED_PEERS = CHEAPEST_PROFILE_SYNTHESIZED_PEERS
 export type LocalProfileSynthesizedPeer =
@@ -130,7 +152,9 @@ export const LOCAL_PROFILE_DELEGATION_GRAPH = CHEAPEST_PROFILE_DELEGATION_GRAPH
 /**
  * Every fixed identity for `-m local` in one frozen aggregate.
  *
- * `local2` derives from this by spread, adding only its Advisor block.
+ * `local2` derives from this by spread, but re-asserts every field whose value
+ * changes: both consult ids and efforts, the transport, and now `models.advisor`
+ * as well. A sibling must declare its deltas rather than inherit one silently.
  */
 export const LOCAL_PROFILE_CONTRACT = Object.freeze({
   models: LOCAL_PROFILE_MODELS,
@@ -142,6 +166,9 @@ export const LOCAL_PROFILE_CONTRACT = Object.freeze({
   subagentContextTokens: LOCAL_PROFILE_SUBAGENT_CONTEXT_TOKENS,
   oracleModel: LOCAL_PROFILE_ORACLE_MODEL,
   oracleEffort: LOCAL_PROFILE_ORACLE_EFFORT,
+  advisorModel: LOCAL_PROFILE_ADVISOR_MODEL,
+  advisorClientModel: LOCAL_PROFILE_ADVISOR_CLIENT_MODEL,
+  advisorEffort: LOCAL_PROFILE_ADVISOR_EFFORT,
   synthesizedPeers: LOCAL_PROFILE_SYNTHESIZED_PEERS,
   delegationGraph: LOCAL_PROFILE_DELEGATION_GRAPH,
   /**
@@ -179,27 +206,33 @@ export const LOCAL2_PROFILE_ADVISOR_TRANSCRIPT_TOKENS_MAX =
 export const LOCAL2_PROFILE_ADVISOR_EFFORT = "high" as const
 
 /**
- * The `-m local2` aggregate: the local contract plus the curated Advisor.
+ * The `-m local2` aggregate: the local contract with both consultants moved
+ * back onto Copilot.
  *
- * The advisor fields are present HERE and absent from `LOCAL_PROFILE_CONTRACT`
- * on purpose, so every advisor call site has to name the profile it is serving
- * instead of inheriting one by accident.
+ * The base contract now carries the advisor fields, so presence alone says
+ * nothing about transport. Every field that differs is re-asserted explicitly —
+ * including `models.advisor`, which the base spread would otherwise carry as
+ * the local endpoint's id. A sibling declares its deltas; it never inherits
+ * a consult identity by accident.
  */
 export const LOCAL2_PROFILE_CONTRACT = Object.freeze({
   ...LOCAL_PROFILE_CONTRACT,
   /**
-   * `local2`'s consultants stay BILLED, so this profile has to undo both of the
-   * base contract's local-consult declarations. The Oracle keeps the inherited
-   * Copilot slug and the transport says so; the Advisor block below is Copilot
-   * for the same reason. Without these two overrides the spread would silently
-   * move the Advisor onto the local endpoint and the `{sol, luna}` egress
-   * ceiling would never be exercised.
+   * `local2`'s consultants stay BILLED, so this profile has to undo every
+   * local-consult declaration the base spread carries: both ids, the transport,
+   * the efforts and now the Advisor's model slot too. Without these overrides
+   * the spread would silently move the Advisor onto the local endpoint and the
+   * `{sol, luna}` egress ceiling would never be exercised.
    */
-  models: { ...LOCAL_PROFILE_MODELS, oracle: CHEAPEST2_SOL_MODEL } as const,
+  models: {
+    ...LOCAL_PROFILE_MODELS,
+    advisor: LOCAL2_PROFILE_ADVISOR_MODEL,
+    oracle: CHEAPEST2_SOL_MODEL,
+  } as const,
   oracleModel: CHEAPEST2_SOL_MODEL,
-  // The Oracle is Copilot-served again, so it must ALSO stop inheriting the base
-  // contract's local-consult effort: `max` is the local wire's rung, and this
-  // consult is catalog-gated against the effort it declares.
+  // The Oracle is Copilot-served again, so it must ALSO stop inheriting the
+  // base contract's local-consult effort: this consult is catalog-gated against
+  // the effort it declares.
   oracleEffort: "high" as const,
   consultTransport: "copilot" as const,
   advisorModel: LOCAL2_PROFILE_ADVISOR_MODEL,

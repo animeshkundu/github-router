@@ -25,13 +25,17 @@ export const LOCAL_CONSULT_MAX_OUTPUT_TOKENS = 4096
  *
  * This is the operator's setting, not an observation about the endpoint.
  * `output_config.effort` is the same Anthropic field Claude Code sends on its
- * own requests, and `max` is its top rung. No catalog lookup and no clamp
- * apply, because the profile has no reasoning ladder to clamp against and a
- * guessed rung would be an assumption. An endpoint that rejects the field fails
- * the consult visibly; the proxy does not quietly retry with a different body.
+ * own requests. `high` is the declared rung for both local-endpoint profiles'
+ * two consultants: it is the conventional top of a reasoning ladder, without
+ * guessing how tall any particular ladder is (`max` would be that guess), and
+ * it is a member of this repo's shared `Effort` union
+ * (`low|medium|high|xhigh` in `peer-mcp-personas.ts`) so the declaration flows
+ * through the persona/effort types without a lossy fallback.
  *
- * The profile contracts declare this same value as their `oracleEffort`, so the
- * wire, the Oracle descriptor and the Pi agent frontmatter describe one consult
- * rather than three.
+ * No catalog lookup and no clamp apply. An endpoint that rejects the field
+ * fails the consult visibly; the proxy does not quietly retry with a different
+ * body. The profile contracts declare this same value as their `oracleEffort`
+ * and `advisorEffort`, so the wire, the descriptors and the Pi agent
+ * frontmatter describe one consult rather than three.
  */
-export const LOCAL_CONSULT_EFFORT = "max" as const
+export const LOCAL_CONSULT_EFFORT = "high" as const

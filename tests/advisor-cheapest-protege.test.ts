@@ -333,8 +333,9 @@ describe("advisorSystemPrompt cheapest clause", () => {
   })
 
   test("the local variant keeps the shape and drops every model claim", () => {
-    // `-m local2` gets the same curated consult, but its model is unknowable.
-    const prompt = advisorSystemPrompt(false, true, false, false, true, true)
+    // Both local-endpoint profiles get the same curated consult, but the model
+    // behind their endpoint is unknowable.
+    const prompt = advisorSystemPrompt(false, true, false, false, true, true, true)
     for (const label of [
       "JUDGMENT",
       "WHY",
@@ -442,15 +443,16 @@ describe("advisorSystemPrompt reply-format coherence", () => {
     expect(prompt).not.toContain(VERDICT_FORMAT)
   })
 
-  const combos: Array<[string, [boolean, boolean, boolean, boolean, boolean]]> = [
-    ["standard", [false, false, false, false, false]],
-    ["standard-escalated", [true, false, false, false, false]],
-    ["fast-lead", [false, true, false, false, false]],
-    ["fast-escalated", [true, true, false, false, false]],
-    ["cheapest-lead", [false, true, false, false, true]],
-    ["cheapest-lead-escalated", [true, true, false, false, true]],
-    ["cheapest-reviewer", [false, false, false, true, true]],
-    ["fast-reviewer", [false, true, false, true, false]],
+  const combos: Array<[string, [boolean, boolean, boolean, boolean, boolean, boolean, boolean]]> = [
+    ["standard", [false, false, false, false, false, false, false]],
+    ["standard-escalated", [true, false, false, false, false, false, false]],
+    ["fast-lead", [false, true, false, false, false, false, false]],
+    ["fast-escalated", [true, true, false, false, false, false, false]],
+    ["cheapest-lead", [false, true, false, false, true, false, false]],
+    ["cheapest-lead-escalated", [true, true, false, false, true, false, false]],
+    ["cheapest-reviewer", [false, false, false, true, true, false, false]],
+    ["fast-reviewer", [false, true, false, true, false, false, false]],
+    ["local-consult-lead", [false, true, false, false, true, true, true]],
   ]
 
   for (const [name, args] of combos) {

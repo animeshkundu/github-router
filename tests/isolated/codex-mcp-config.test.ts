@@ -1185,12 +1185,29 @@ describe("buildPeerAgentDefinitions", () => {
       expect(agents["worker-browse"]).toBeUndefined()
     })
 
-    test("protege advisor appendix only when the launch has an Advisor", () => {
-      const withAdvisor = buildLocalAgents({ advisorAvailable: true })
-      expect(withAdvisor.reviewer!.prompt).toContain("at most 5 advisor rounds")
-      expect(withAdvisor.reviewer!.description).toContain("Sol advisor")
+    test("protege advisor appendix follows the consultant transport", () => {
+      const copilot = buildLocalAgents({
+        advisorAvailable: true,
+        advisorLocalConsult: false,
+      })
+      expect(copilot.reviewer!.prompt).toContain("at most 5 advisor rounds")
+      expect(copilot.reviewer!.prompt).toContain("a Copilot-served model")
+      expect(copilot.reviewer!.description).toContain("Sol advisor")
 
-      const withoutAdvisor = buildLocalAgents({ advisorAvailable: false })
+      const local = buildLocalAgents({
+        advisorAvailable: true,
+        advisorLocalConsult: true,
+      })
+      expect(local.reviewer!.prompt).toContain("at most 5 advisor rounds")
+      expect(local.reviewer!.prompt).toContain("a model on your local endpoint")
+      expect(local.reviewer!.prompt).toContain("Replace every credential, token, key, password")
+      expect(local.reviewer!.description).toContain("May consult its advisor")
+      expect(local.reviewer!.description).not.toContain("Sol")
+
+      const withoutAdvisor = buildLocalAgents({
+        advisorAvailable: false,
+        advisorLocalConsult: true,
+      })
       expect(withoutAdvisor.reviewer!.prompt).not.toContain("at most 5 advisor rounds")
       expect(withoutAdvisor.reviewer!.description).not.toContain("Sol advisor")
     })

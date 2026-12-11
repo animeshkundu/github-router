@@ -1,6 +1,10 @@
-import { FRESH_CONSULT_CONTRACT } from "./claude-md-injection"
+import {
+  FRESH_CONSULT_CONTRACT,
+  FRESH_LOCAL_CONSULT_CONTRACT,
+} from "./claude-md-injection"
 import { LOCAL_CONSULT_REDACTION_LINE } from "./local-consult-redaction"
 import { profileDescriptor } from "./launch-profile"
+import { LOCAL_CONSULT_MODELS } from "./local-consult-models"
 import { LOCAL_PROFILE_TIER_MODELS } from "./local-profile-contract"
 import { LAUNCH_SECRET_HEADER } from "./messages-identity-preflight"
 import {
@@ -10,7 +14,6 @@ import {
   isBalancedFamily,
   isCheapestFamily,
   isLocalFamily,
-  local2AdvisorContract,
   localContractFor,
   type LocalProfileId,
 } from "./profile-family"
@@ -267,8 +270,8 @@ export function piLeadThinking(profileId: PiProfileId): string {
  * the model's only signal for what a group holds, so they have to be derived
  * from the same list the MCP handler enforces. A group described with personas
  * the launch filters out sends the model hunting for tools that answer
- * -32601. `local` is the one Pi profile with an empty list: it keeps the group
- * for the artifact review tools and nothing else.
+ * -32601. Every pinned profile registers a list; `local` names both local-
+ * transport consultants, and `local2` names its two Copilot-served ones.
  */
 export function piPersonaAllowlist(
   profileId: PiProfileId,
@@ -276,13 +279,15 @@ export function piPersonaAllowlist(
   return profileDescriptor(profileId).personaAllowlist
 }
 
-/** Whether the Copilot-served `oracle` MCP tool is callable on this profile. */
+/** Whether the `oracle` MCP tool is callable on this profile (Copilot-served
+ *  on most profiles, local-transport on `local`/`cheaplocal`). */
 export function piOracleToolReachable(profileId: PiProfileId): boolean {
   const allowlist = piPersonaAllowlist(profileId)
   return allowlist === undefined || allowlist.has("oracle")
 }
 
-/** Whether the Copilot-served `advisor` MCP tool is callable on this profile. */
+/** Whether the `advisor` MCP tool is callable on this profile (Copilot-served
+ *  on most profiles, local-transport on `local`/`cheaplocal`). */
 export function piAdvisorToolReachable(profileId: PiProfileId): boolean {
   const allowlist = piPersonaAllowlist(profileId)
   return allowlist === undefined || allowlist.has("advisor")
@@ -308,8 +313,8 @@ export function piOracleEnabled(_profileId: PiProfileId): boolean {
  * The Oracle is the `mcp__gh-router-peers__oracle` MCP tool; this is the model
  * that tool dispatches, rendered into the mirror's `models.json` so the row has
  * a live id to resolve. Always a real id: a Copilot slug on every profile whose
- * consult is billed, and the local lead tier (`opus`) on `local`, whose consult
- * goes to the local endpoint like the rest of its turns. The transport is not
+ * consult is billed, and the opaque `oracle` id on `local`, whose consult goes
+ * to the local endpoint like the rest of its turns. The transport is not
  * this function's business — `piContractFor(profileId).consultTransport` is —
  * so a caller that needs to know where the consult runs must ask the contract.
  */
@@ -326,16 +331,16 @@ export function piOracleThinking(profileId: PiProfileId): string | undefined {
 }
 
 /**
- * Advisor row. Cheapest-family launches carry one; `balanced` is advisor-free
- * by design and `local` mirrors that (no Advisor). `local2` is the one local
- * profile with an Advisor, and it is Copilot-served (`gpt-6.2-sol`).
+ * Advisor row. Cheapest-family launches and both local profiles carry one;
+ * `balanced` is advisor-free by design. `local` and `cheaplocal` answer from
+ * the local endpoint under the opaque id it publishes; `local2` is
+ * Copilot-served (`gpt-6.2-sol`).
  *
- * `cheaplocal` never reaches this function: `pi.ts` refuses that launch
- * outright (`Pi's model settings bind one provider per profile`), so the
- * Advisor it serves over local egress has no Pi row. The contract call below
- * would answer for it if Pi ever supported the profile, which is the one thing
- * to revisit then — the transport branch, not this signature, is what would
- * need to change.
+ * `cheaplocal` never reaches this function through Pi's launcher: `pi.ts`
+ * refuses that launch outright (`Pi's model settings bind one provider per
+ * profile`), so its Advisor has no Pi row today. The contract call below would
+ * answer for it if Pi ever supported the profile — the transport branch, not
+ * this signature, is what would need to change then.
  */
 export function piAdvisorModel(
   profileId: PiProfileId,
@@ -344,8 +349,8 @@ export function piAdvisorModel(
     const contract = cheapestContractFor(profileId)
     return { model: contract.advisorModel, thinking: contract.advisorEffort }
   }
-  if (profileId === "local2") {
-    const contract = local2AdvisorContract()
+  if (isLocalFamily(profileId)) {
+    const contract = localContractFor(profileId)
     return { model: contract.advisorModel, thinking: contract.advisorEffort }
   }
   return undefined
@@ -629,9 +634,10 @@ export function piUsdCostFor(
  * tier Copilot would 400.
  *
  * LOCAL PROFILES speak `anthropic-messages` instead: the provider default
- * becomes Anthropic's wire format, the tier rows (`opus`/`sonnet`/`haiku`)
- * are the endpoint's own ids and stay on it, and every Copilot-served row
- * (the local2 advisor, which is the only Copilot row a local profile has) is
+ * becomes Anthropic's wire format, the five `local` rows (three tier ids plus
+ * the two consult ids) are the endpoint's own ids and stay on it, and every
+ * Copilot-served row (the local2 advisor, which is the only Copilot row a
+ * local profile has) is
  * pinned to `openai-responses`. That split is load-bearing: a Copilot row
  * left on the provider default would send a real Copilot model id to the
  * LOCAL server,
@@ -683,7 +689,10 @@ export function buildPiModelsJson(opts: {
   const providerBaseUrl = local ? origin : responsesBaseUrl
   const providerApi: PiModelApi =
     opts.api ?? (local ? "anthropic-messages" : "openai-responses")
-  const localTierIds = new Set<string>(Object.values(LOCAL_PROFILE_TIER_MODELS))
+  const localTierIds = new Set<string>([
+    ...Object.values(LOCAL_PROFILE_TIER_MODELS),
+    ...Object.values(LOCAL_CONSULT_MODELS),
+  ])
   const sessionId = opts.sessionId?.trim()
   const launchSecret = opts.launchSecret?.trim()
   const localHeaders =
@@ -723,7 +732,7 @@ export function buildPiModelsJson(opts: {
             input: entry?.vision === false ? ["text"] : ["text", "image"],
             // Local rows carry the Pi-only 272K window. `piContextWindowFor`
             // reads the Copilot cheap-tier table, which knows nothing about
-            // the local endpoint (its three ids are not in it) and would fall
+            // the local endpoint (its five ids are not in it) and would fall
             // back to 200K — the window this change exists to raise. A local2
             // Copilot row (its Sol consultant) is NOT `isLocalTier`, so it
             // keeps the tier table's number.
@@ -2095,7 +2104,10 @@ export function buildPiAppendSystem(
       lines.push(
         "",
         "- mcp__gh-router-peers__advisor / mcp__gh-router-peers__oracle are the only consult surfaces; there are no advisor or oracle subagents.",
-        FRESH_CONSULT_CONTRACT.trimEnd(),
+        (consultIsLocalTransport(profileId)
+          ? FRESH_LOCAL_CONSULT_CONTRACT
+          : FRESH_CONSULT_CONTRACT
+        ).trimEnd(),
       );
     }
   }

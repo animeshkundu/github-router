@@ -23,7 +23,6 @@ import {
   isLocalFamily,
   isPinnedLaunchProfile,
   localContractFor,
-  local2AdvisorContract,
 } from "~/lib/profile-family"
 
 describe("local profile identity", () => {
@@ -66,23 +65,23 @@ describe("local profile identity", () => {
     expect(profileDescriptor("local2").nativeRoster).toEqual(local.nativeRoster)
   })
 
-  test("local keeps the `peers` group for artifacts and exactly one persona", () => {
+  test("local keeps the `peers` group for artifacts and both local personas", () => {
     const local = profileDescriptor("local")
     // The group has to be registered for the artifact tools to list at all
     // (`ARTIFACT_GROUP` is `peers`). The Oracle is in it because `local`'s
     // consult now runs on the LOCAL tier: the invariant is "no Copilot model
     // is billed", not "no consultant exists", so the only persona that survives
-    // is the one the local consult transport can serve.
+    // are the two the local consult transport can serve, by opaque id.
     expect(local.allowedGroups!.has("peers")).toBe(true)
-    expect([...local.personaAllowlist!]).toEqual(["oracle"])
+    expect([...local.personaAllowlist!]).toEqual(["oracle", "advisor"])
   })
 
-  test("local2 adds only the Copilot-served Advisor persona to local's Oracle", () => {
+  test("local2 carries the same two personas with a different transport", () => {
     const local = profileDescriptor("local")
     const local2 = profileDescriptor("local2")
-    // The difference is the transport behind the added Advisor, which the
-    // profile contract carries (`local` = local tier, `local2` = Sol).
-    expect([...local.personaAllowlist!]).toEqual(["oracle"])
+    // The difference is the transport behind the consultants, which the
+    // profile contract carries (`local` = opaque ids, `local2` = Sol).
+    expect([...local.personaAllowlist!]).toEqual(["oracle", "advisor"])
     expect([...local2.personaAllowlist!]).toEqual(["oracle", "advisor"])
     expect([...local2.allowedGroups!].sort()).toEqual([...local.allowedGroups!].sort())
   })
@@ -106,14 +105,39 @@ describe("local profile identity", () => {
     }
   })
 
-  test("the contract maps roles onto the three tier ids", () => {
+  test("the contract maps roles onto the three tiers and two consult ids", () => {
     const contract = localContractFor("local")
-    expect(contract.models.lead).toBe("opus")
+    expect(contract.tierModels).toEqual({
+      opus: "opus", sonnet: "sonnet", haiku: "haiku",
+    })
+    expect(contract.models).toMatchObject({
+      lead: "opus", explore: "haiku", "General-Purpose": "sonnet", reviewer: "opus",
+      advisor: "advisor", oracle: "oracle",
+    })
+    expect(contract.advisorModel).toBe("advisor")
+    expect(contract.advisorClientModel).toBe("advisor")
+    expect(contract.advisorEffort).toBe("high")
+    expect(contract.oracleModel).toBe("oracle")
+    expect(contract.oracleEffort).toBe("high")
+    expect(contract.consultTransport).toBe("local")
     expect(contract.leadContextTokens).toBe(200_000)
     expect(contract.subagentContextTokens).toBe(200_000)
-    // Advisor fields exist only on the `local2` contract.
-    expect(local2AdvisorContract().advisorModel).toBe("gpt-6.2-sol")
-    expect(local2AdvisorContract().advisorEffort).toBe("high")
+    expect(contract.synthesizedPeers).toEqual(["oracle"])
+    expect(validateLocalProfilePrerequisites(undefined, "local").ok).toBe(true)
+    // `local2` re-asserts EVERY field: a spread inherited from the base would
+    // move its billed consults onto the local endpoint.
+    expect(localContractFor("local2")).toMatchObject({
+      models: {
+        lead: "opus", explore: "haiku", "General-Purpose": "sonnet", reviewer: "opus",
+        advisor: "gpt-6.2-sol", oracle: "gpt-6.2-sol",
+      },
+      advisorModel: "gpt-6.2-sol",
+      advisorClientModel: "gpt-6.2-sol",
+      advisorEffort: "high",
+      oracleModel: "gpt-6.2-sol",
+      oracleEffort: "high",
+      consultTransport: "copilot",
+    })
   })
 })
 

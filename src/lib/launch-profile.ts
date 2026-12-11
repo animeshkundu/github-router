@@ -17,7 +17,6 @@ import {
 import {
   balancedContractFor,
   cheapestContractFor,
-  local2AdvisorContract,
   localContractFor,
 } from "./profile-family"
 import {
@@ -257,32 +256,31 @@ export const BALANCED2_PROFILE: LaunchProfileDescriptor = Object.freeze({
  * tools spawn one is absent: `workers` (the Pi workers resolve Copilot models)
  * and every group built for model ties. `peers` is permitted for two reasons and
  * only those: the artifact tools (human review, not model inference) and the
- * `oracle` persona, whose consultant is the local endpoint itself
- * (`consultTransport: "local"` on the contract). The allow-list is what keeps it
- * to that one persona — every other peer stays unlisted and therefore
- * uncallable. With the artifact panel off the group holds just the Oracle and
- * both launchers still publish it. What remains is the surface that is not an
- * agent model call — `search` (in-process lexical/ColBERT plus the PAT-backed
- * web search), `browser` (a local extension, whose page compressor is the one
- * model-backed exception and carries its own fixed chain), and the three Azure
- * data groups. The egress guard in `copilot-model-policy.ts` enforces the same
- * rule from the other side, so a path that somehow reaches Copilot still
- * refuses.
+ * the `oracle` and `advisor` personas, whose consults are the local endpoint
+ * itself (`consultTransport: "local"` on the contract). The allow-list is what
+ * keeps it to those two personas — every other peer stays unlisted and
+ * therefore uncallable. With the artifact panel off the group holds just the
+ * two consultants and both launchers still publish it. What remains is the
+ * surface that is not an agent model call — `search` (in-process
+ * lexical/ColBERT plus the PAT-backed web search), `browser` (a local
+ * extension, whose page compressor is the one model-backed exception and
+ * carries its own fixed chain), and the three Azure data groups. The egress
+ * guard in `copilot-model-policy.ts` enforces the same rule from the other
+ * side, so a path that somehow reaches Copilot still refuses.
  */
 export const LOCAL_PROFILE: LaunchProfileDescriptor = Object.freeze({
   id: "local",
   nativeRoster: new Set(localContractFor("local").nativeAgentNames),
-  personaAllowlist: new Set(["oracle"]),
+  personaAllowlist: new Set(["oracle", "advisor"]),
   allowedGroups: new Set(["peers", "search", "browser", "ado", "kusto", "cloudagent", "workiq"]),
   hasCoordinator: false,
 })
 
 /**
- * The `-m local2` roster: `local` plus the curated `gpt-6.2-sol`/high Advisor.
- * The Advisor and the Oracle are the only two Copilot consumers the profile
- * has, so `peers` gains the Oracle persona next to the model-free artifact
- * tools. `workers` stays absent as on `local`: a Pi worker is neither of the
- * two exceptions.
+ * The `-m local2` roster: `local`'s surface with both consultants moved back
+ * onto Copilot (`gpt-6.2-sol`/high). It has the same two personas as `local`;
+ * what differs is their transport, not their presence. `workers` stays absent
+ * as on `local`: a Pi worker is neither of the two exceptions.
  */
 export const LOCAL2_PROFILE: LaunchProfileDescriptor = Object.freeze({
   id: "local2",
@@ -1457,9 +1455,8 @@ export interface LocalPrerequisiteCheck {
  *
  * The ONE Copilot model the family still consumes is `local2`'s Advisor:
  * `gpt-6.2-sol`, server-side, at its default context and `high` effort. That
- * model is checked here, and only for `local2`. `local` has no advisor at the
- * type level, so passing its contract would be a programming error rather
- * than a launch to validate.
+ * model is checked here, and only for `local2`. `local`'s Advisor is a local
+ * consult with no catalog row, so there is nothing to validate for it.
  *
  * Contrast with `validateCheapestProfilePrerequisites`: there the whole roster
  * IS the catalog, so every role is checked.
@@ -1468,15 +1465,14 @@ export function validateLocalProfilePrerequisites(
   catalog: ModelsResponse | undefined,
   profileId: string = "local",
 ): LocalPrerequisiteCheck {
-  // `local` carries no advisor fields at the type level (see
-  // `./local-profile-contract`), so there is nothing to validate and the whole
-  // launch rests on the local server. That absence is the fact this branch
-  // reads: reaching `local2AdvisorContract()` requires naming `local2`.
+  // `local`'s Advisor is served by the local endpoint, whose ids are opaque and
+  // carry no catalog row to check. Only `local2` has a billed, catalog-gated
+  // Advisor, so that is the only member this validation applies to.
   if (profileId !== "local2") {
     return { ok: true, missing: [] }
   }
 
-  const contract = local2AdvisorContract()
+  const contract = localContractFor(profileId)
   const advisorModel = contract.advisorModel
   const missing: Array<string> = []
   const advisor = findModel(catalog, advisorModel)

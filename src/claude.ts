@@ -200,12 +200,12 @@ import {
 import {
   balancedContractFor,
   cheapestContractFor,
+  consultIsLocalTransport,
   displayModelName,
   isBalancedFamily,
   isCheapestFamily,
   isLocalFamily,
   isPinnedLaunchProfile,
-  local2AdvisorContract,
   localContractFor,
 } from "./lib/profile-family"
 import { launchBoundAccessToken, registerLaunch, unregisterLaunch } from "./lib/launch-registry"
@@ -1040,21 +1040,17 @@ export const claude = defineCommand({
         cheapestAdvisorClientEnabled(process.env),
         cheapestContractFor(launchProfileId).advisorClientModel,
       )
-    } else if (launchProfileId === "local2") {
-      // `local2` is the only local launch with an Advisor, and it is the same
-      // `gpt-6.2-sol` the `cheapest2` Advisor pins. `local` deliberately takes
-      // the branch below instead: it has no Advisor, and a caller-supplied
-      // `--advisor` would advertise a router-owned tool to a server whose
-      // behaviour we have refused to assume.
+    } else if (isLocalFamily(launchProfileId)) {
+      // Both local members carry the curated Advisor. The client label comes
+      // from the family contract: `local2` pins its billed Sol slug, while
+      // `local` pins the opaque id its endpoint publishes. Caller-supplied
+      // values are stripped (including after `--`) and the operator opt-out
+      // still wins.
       extraArgs = withFixedCheapestAdvisorArg(
         extraArgs,
         cheapestAdvisorClientEnabled(process.env),
-        local2AdvisorContract().advisorClientModel,
+        localContractFor(launchProfileId).advisorClientModel,
       )
-    } else if (isLocalFamily(launchProfileId)) {
-      // `local` (and any future Advisor-free local sibling): strip every
-      // caller-supplied Advisor option and insert nothing.
-      extraArgs = withFixedCheapestAdvisorArg(extraArgs, false)
     }
 
     // LLM toolbelt: materialize curated CLI tools (rg/fd/jq/sd/sg/yq)
@@ -1529,6 +1525,7 @@ export const claude = defineCommand({
                   // The reviewer's protege prose names a consultant, so it
                   // must know whether that consult left Copilot.
                   cheaplocalProfile: consultIsLocal,
+                  advisorLocalConsult: consultIsLocalTransport(launchProfileId),
                   cheapestExploreModel: nativeAgentModels.Explore,
                   cheapestGeneralPurposeModel: nativeAgentModels["General-Purpose"],
                   cheapestReviewerModel: nativeAgentModels.reviewer,
@@ -1546,9 +1543,11 @@ export const claude = defineCommand({
                   localExploreModel: nativeAgentModels.Explore,
                   localGeneralPurposeModel: nativeAgentModels["General-Purpose"],
                   localReviewerModel: nativeAgentModels.reviewer,
-                  // `local` has no Advisor, and the reviewer prompt must never
-                  // name an `advisor` tool the session cannot reach.
-                  advisorAvailable: launchProfileId === "local2",
+                  // Both local members carry the Advisor; the reviewer prose
+                  // must know which transport serves it so it never claims a
+                  // Copilot-served consultant on `local`.
+                  advisorAvailable: true,
+                  advisorLocalConsult: consultIsLocalTransport(launchProfileId),
                 }
             : isCheapProfile
               ? {

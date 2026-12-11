@@ -946,6 +946,38 @@ describe("claude command", () => {
     expect(args.join(" ")).not.toContain("[1m]")
   })
 
+  test.each([
+    ["local", "advisor", true],
+    ["local2", "gpt-6.2-sol", false],
+    ["cheaplocal", "advisor", true],
+    ["cheapest2", "gpt-6.2-sol", false],
+  ])("`-m %s` wires the native reviewer with the right Advisor transport", async (
+    profile,
+    clientAdvisor,
+    localConsult,
+  ) => {
+    state.models = pinnedFamilyCatalog()
+    const run = getRunFn()
+
+    await run({
+      args: { model: profile },
+      rawArgs: ["-m", profile, "--advisor", "opus", "--", "--advisor", "haiku"],
+    })
+
+    const [, args] = spawnMock.mock.calls[0]
+    const advisorAt = args.indexOf("--advisor")
+    expect(advisorAt).toBeGreaterThanOrEqual(0)
+    expect(args[advisorAt + 1]).toBe(clientAdvisor)
+
+    const [, opts] = writePeerMcpRuntimeFilesMock.mock.calls[0]
+    expect(opts.advisorAvailable).toBe(
+      profile === "local" || profile === "local2" ? true : undefined,
+    )
+    expect(opts.advisorLocalConsult).toBe(localConsult)
+    if (profile === "cheaplocal") expect(opts.cheaplocalProfile).toBe(true)
+    else expect(opts.cheaplocalProfile).not.toBe(true)
+  })
+
   test("`-m balanced2` selects the BARE 6.2 Sol lead and inherits the balanced client Advisor pin", async () => {
     state.models = pinnedFamilyCatalog()
     const run = getRunFn()

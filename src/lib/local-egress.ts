@@ -262,8 +262,10 @@ export function localSessionId(c: Context, launchSessionId?: string): string {
  *
  * `effort` is therefore a parameter, not a constant read in here. The value is
  * declared on the profile contract (`oracleEffort` / `advisorEffort`) and this
- * function must send the declaration rather than a second copy of it: a copy is
- * exactly how the wire came to say `max` while `local`'s contract said `high`.
+ * function must send that declaration rather than a second copy of it. A copy
+ * is how the wire once said `max` while `local`'s contract said `high`; the
+ * two now agree at `high`, and only because there is one declaration behind
+ * both.
  *
  * `maxTokens` is a caller decision rather than a constant here so the two
  * consultants can keep their own budgets; both pass the catalog-less fallback,

@@ -23,7 +23,7 @@ import {
   buildOperatingDefaultsDirective,
   CHEAPEST_CONSULT_CONTRACT,
   CHEAPEST_CONSULT_CONTRACT_POINTER,
-  CHEAPLOCAL_CONSULT_CONTRACT,
+  LOCAL_CONSULT_ADVISOR_CONTRACT,
   GATHERING_DIGEST_SENTENCE,
   GATHERING_DIRECTIVE_CLAUSE,
 } from "~/lib/claude-md-injection"
@@ -40,8 +40,8 @@ import {
 import {
   CHEAPEST_ADVISOR_TOOL_INSTRUCTIONS,
   CHEAPEST_REVIEWER_ADVISOR_TOOL_INSTRUCTIONS,
-  CHEAPLOCAL_ADVISOR_TOOL_INSTRUCTIONS,
-  CHEAPLOCAL_REVIEWER_ADVISOR_TOOL_INSTRUCTIONS,
+  LOCAL_CONSULT_ADVISOR_TOOL_INSTRUCTIONS,
+  LOCAL_CONSULT_REVIEWER_ADVISOR_TOOL_INSTRUCTIONS,
 } from "~/services/advisor/advisor"
 
 /** Availability as a realistic cheaplocal launch reports it. The profile is
@@ -165,7 +165,7 @@ describe("the consult contract is the cheapest one minus its consultant claims",
     // below IS the pin: if a fifth difference is added to the constant, this
     // fails; if one of the four is dropped, the negative assertions below
     // fail.
-    const roundTripped = CHEAPLOCAL_CONSULT_CONTRACT.replace(
+    const roundTripped = LOCAL_CONSULT_ADVISOR_CONTRACT.replace(
       "the Advisor reads a curated view of this session",
       "Sol reads a curated view of this session",
     )
@@ -177,27 +177,27 @@ describe("the consult contract is the cheapest one minus its consultant claims",
       .replace(`${LOCAL_CONSULT_REDACTION_LINE} `, "")
     expect(roundTripped).toBe(CHEAPEST_CONSULT_CONTRACT)
 
-    expect(CHEAPLOCAL_CONSULT_CONTRACT).not.toContain("Sol")
-    expect(CHEAPLOCAL_CONSULT_CONTRACT).not.toContain("real time and money")
-    expect(CHEAPLOCAL_CONSULT_CONTRACT).not.toContain("stale-knowledge")
+    expect(LOCAL_CONSULT_ADVISOR_CONTRACT).not.toContain("Sol")
+    expect(LOCAL_CONSULT_ADVISOR_CONTRACT).not.toContain("real time and money")
+    expect(LOCAL_CONSULT_ADVISOR_CONTRACT).not.toContain("stale-knowledge")
 
-    expect(CHEAPLOCAL_CONSULT_CONTRACT).toContain("the Advisor reads a curated view of this session")
-    expect(CHEAPLOCAL_CONSULT_CONTRACT).toContain("each costs real time, so spend them only")
-    expect(CHEAPLOCAL_CONSULT_CONTRACT).toContain("a high-consequence risk or severity call")
+    expect(LOCAL_CONSULT_ADVISOR_CONTRACT).toContain("the Advisor reads a curated view of this session")
+    expect(LOCAL_CONSULT_ADVISOR_CONTRACT).toContain("each costs real time, so spend them only")
+    expect(LOCAL_CONSULT_ADVISOR_CONTRACT).toContain("a high-consequence risk or severity call")
     // The caller-facing redaction ask, in the contract the mirrored CLAUDE.md
     // teaches. It is the only addition rather than a scrub.
-    expect(CHEAPLOCAL_CONSULT_CONTRACT).toContain(LOCAL_CONSULT_REDACTION_LINE)
+    expect(LOCAL_CONSULT_ADVISOR_CONTRACT).toContain(LOCAL_CONSULT_REDACTION_LINE)
     // The budget count, the anchors, the disqualifiers and the discriminator
     // are about the WORK, so they stay verbatim.
-    expect(CHEAPLOCAL_CONSULT_CONTRACT).toContain("you have roughly 8-10 advisor calls")
-    expect(CHEAPLOCAL_CONSULT_CONTRACT).toContain("a pre-commit framing check")
-    expect(CHEAPLOCAL_CONSULT_CONTRACT).toContain("Do NOT spend one on routine progress")
-    expect(CHEAPLOCAL_CONSULT_CONTRACT).toContain("facts go to direct evidence")
+    expect(LOCAL_CONSULT_ADVISOR_CONTRACT).toContain("you have roughly 8-10 advisor calls")
+    expect(LOCAL_CONSULT_ADVISOR_CONTRACT).toContain("a pre-commit framing check")
+    expect(LOCAL_CONSULT_ADVISOR_CONTRACT).toContain("Do NOT spend one on routine progress")
+    expect(LOCAL_CONSULT_ADVISOR_CONTRACT).toContain("facts go to direct evidence")
   })
 
   test("the directive carries the local contract and not the Copilot one", () => {
     const directive = text().directive
-    expect(directive).toContain(CHEAPLOCAL_CONSULT_CONTRACT)
+    expect(directive).toContain(LOCAL_CONSULT_ADVISOR_CONTRACT)
     expect(directive).not.toContain(CHEAPEST_CONSULT_CONTRACT)
   })
 
@@ -344,8 +344,8 @@ describe("the reviewer's protege grant names a consultant without describing one
 describe("advisor tool descriptions follow the consultant", () => {
   test("the cheaplocal variants name the local model and claim nothing more", () => {
     for (const description of [
-      CHEAPLOCAL_ADVISOR_TOOL_INSTRUCTIONS,
-      CHEAPLOCAL_REVIEWER_ADVISOR_TOOL_INSTRUCTIONS,
+      LOCAL_CONSULT_ADVISOR_TOOL_INSTRUCTIONS,
+      LOCAL_CONSULT_REVIEWER_ADVISOR_TOOL_INSTRUCTIONS,
     ]) {
       expect(description).toContain("the local model")
       expect(description).not.toMatch(/\bSol\b/)
@@ -360,10 +360,10 @@ describe("advisor tool descriptions follow the consultant", () => {
       )
       expect(description).toContain("placeholder")
     }
-    expect(CHEAPLOCAL_ADVISOR_TOOL_INSTRUCTIONS).toContain(
+    expect(LOCAL_CONSULT_ADVISOR_TOOL_INSTRUCTIONS).toContain(
       "which sees a curated view of this session",
     )
-    expect(CHEAPLOCAL_REVIEWER_ADVISOR_TOOL_INSTRUCTIONS).toContain(
+    expect(LOCAL_CONSULT_REVIEWER_ADVISOR_TOOL_INSTRUCTIONS).toContain(
       "which sees the brief you write plus a bounded transcript",
     )
   })

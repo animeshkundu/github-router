@@ -4426,7 +4426,7 @@ describe("launch-profile scoping (allowedGroups / allowedPersonas)", () => {
         })
       }) as unknown as typeof fetch
 
-      const beforeOpus = aicSnapshot().perModel["opus"]
+      const beforeOracle = aicSnapshot().perModel.oracle
       const oracleCall = await rpc(
         {
           jsonrpc: "2.0",
@@ -4454,9 +4454,9 @@ describe("launch-profile scoping (allowedGroups / allowedPersonas)", () => {
         "output_config",
         "system",
       ])
-      expect(oracleCapture.body?.model).toBe("opus")
+      expect(oracleCapture.body?.model).toBe("oracle")
       expect(oracleCapture.body?.max_tokens).toBe(LOCAL_CONSULT_MAX_OUTPUT_TOKENS)
-      expect(oracleCapture.body?.output_config).toEqual({ effort: "max" })
+      expect(oracleCapture.body?.output_config).toEqual({ effort: "high" })
       const messages = oracleCapture.body?.messages as Array<{ role: string; content: unknown }>
       expect(messages).toHaveLength(1)
       expect(messages[0]?.role).toBe("user")
@@ -4490,9 +4490,9 @@ describe("launch-profile scoping (allowedGroups / allowedPersonas)", () => {
       // A local call bills nobody, and it is filed under the RAW id so the
       // status line stays honest. Attributing it to the catalog-resolved opus
       // would invent a Copilot charge for a request Copilot never served.
-      expect(aicSnapshot().perModel["opus"]).toEqual({
-        nanoAiu: beforeOpus?.nanoAiu ?? 0,
-        requests: (beforeOpus?.requests ?? 0) + 1,
+      expect(aicSnapshot().perModel.oracle).toEqual({
+        nanoAiu: beforeOracle?.nanoAiu ?? 0,
+        requests: (beforeOracle?.requests ?? 0) + 1,
       })
       expect(aicSnapshot().perModel["claude-opus-4.6-1m"]).toBeUndefined()
     } finally {
@@ -4575,7 +4575,7 @@ describe("launch-profile scoping (allowedGroups / allowedPersonas)", () => {
         })
       }) as unknown as typeof fetch
 
-      const beforeOpus = aicSnapshot().perModel["opus"]
+      const beforeAdvisor = aicSnapshot().perModel.advisor
       const advisorCall = await rpc(
         {
           jsonrpc: "2.0",
@@ -4602,11 +4602,11 @@ describe("launch-profile scoping (allowedGroups / allowedPersonas)", () => {
         "output_config",
         "system",
       ])
-      expect(advisorCapture.body?.model).toBe("opus")
+      expect(advisorCapture.body?.model).toBe("advisor")
       expect(advisorCapture.body?.max_tokens).toBe(LOCAL_CONSULT_MAX_OUTPUT_TOKENS)
-      // `cheaplocal` declares `max` for the Advisor too, so the wire says what
-      // the contract says.
-      expect(advisorCapture.body?.output_config).toEqual({ effort: "max" })
+      // `cheaplocal` declares `high` for the Advisor too, so the wire says
+      // what the contract says.
+      expect(advisorCapture.body?.output_config).toEqual({ effort: "high" })
       const messages = advisorCapture.body?.messages as Array<{ role: string; content: unknown }>
       expect(messages).toHaveLength(1)
       expect(messages[0]?.role).toBe("user")
@@ -4635,10 +4635,10 @@ describe("launch-profile scoping (allowedGroups / allowedPersonas)", () => {
       expect(result.content).toHaveLength(1)
       expect(result.content[0]?.text).toBe("Frame it as one gate.")
 
-      // Filed at zero AIC under the RAW id, exactly as the Oracle is.
-      expect(aicSnapshot().perModel["opus"]).toEqual({
-        nanoAiu: beforeOpus?.nanoAiu ?? 0,
-        requests: (beforeOpus?.requests ?? 0) + 1,
+      // Filed at zero AIC under the Advisor's own opaque id.
+      expect(aicSnapshot().perModel.advisor).toEqual({
+        nanoAiu: beforeAdvisor?.nanoAiu ?? 0,
+        requests: (beforeAdvisor?.requests ?? 0) + 1,
       })
       expect(aicSnapshot().perModel["claude-opus-4.6-1m"]).toBeUndefined()
     } finally {
@@ -4780,7 +4780,7 @@ describe("launch-profile scoping (allowedGroups / allowedPersonas)", () => {
   // left Copilot. The dispatch must therefore take the same local branch with
   // the bare `opus` id — no catalog lookup, no `/responses`, no Copilot
   // credential — which is the whole of the zero-Copilot promise for this role.
-  test("local Oracle: the consult goes to the local endpoint with the bare tier id", async () => {
+  test("local Oracle: the consult goes to the local endpoint with the opaque consult id", async () => {
     const LOCAL_NONCE = "e".repeat(64)
     const LOCAL_BASE = "http://127.0.0.1:9931/v1"
     const launch = registerLaunch({
@@ -4813,7 +4813,7 @@ describe("launch-profile scoping (allowedGroups / allowedPersonas)", () => {
         })
       }) as unknown as typeof fetch
 
-      const before = aicSnapshot().perModel["opus"]
+      const before = aicSnapshot().perModel.oracle
       const call = await rpc(
         {
           jsonrpc: "2.0",
@@ -4834,13 +4834,13 @@ describe("launch-profile scoping (allowedGroups / allowedPersonas)", () => {
         "output_config",
         "system",
       ])
-      expect(captured.body?.model).toBe("opus")
+      expect(captured.body?.model).toBe("oracle")
       expect(captured.body?.max_tokens).toBe(LOCAL_CONSULT_MAX_OUTPUT_TOKENS)
       // The effort on the wire is the one the CONTRACT declares, not a second
       // constant inside the sender. `local` used to declare `high` in its
       // contract and the Pi agent frontmatter while this body said `max`, so
       // three surfaces described three different consults.
-      expect(LOCAL_PROFILE_CONTRACT.oracleEffort).toBe("max")
+      expect(LOCAL_PROFILE_CONTRACT.oracleEffort).toBe("high")
       expect(captured.body?.output_config).toEqual({ effort: LOCAL_PROFILE_CONTRACT.oracleEffort })
       const messages = captured.body?.messages as Array<{ role: string; content: unknown }>
       expect(messages).toHaveLength(1)
@@ -4852,7 +4852,7 @@ describe("launch-profile scoping (allowedGroups / allowedPersonas)", () => {
       expect(headers.authorization).toBeUndefined()
       expect(headers["copilot-integration-id"]).toBeUndefined()
       expect(headers["x-claude-code-session-id"]).toBe("local-oracle-session")
-      expect(aicSnapshot().perModel["opus"]).toEqual({
+      expect(aicSnapshot().perModel.oracle).toEqual({
         nanoAiu: before?.nanoAiu ?? 0,
         requests: (before?.requests ?? 0) + 1,
       })
@@ -4929,6 +4929,65 @@ describe("launch-profile scoping (allowedGroups / allowedPersonas)", () => {
   // Claude Code and Pi produce. Pi also writes the header into `mcp.json`, but
   // the remembered id is the channel that works for both front-ends and
   // survives `/clear` because the latest value wins.
+  test("local Advisor and Oracle use the same remembered session id", async () => {
+    const LOCAL_SESSION_NONCE = "e".repeat(64)
+    const launch = registerLaunch({
+      profileId: "local",
+      nonce: LOCAL_SESSION_NONCE,
+      secret: "local-consult-session-secret",
+      allowedGroups: new Set(["peers"]),
+      allowedPersonas: new Set(["oracle", "advisor"]),
+    })
+    const savedSessionId = state.sessionId
+    try {
+      state.sessionId = "process-default"
+      configureLocalEgress({ profileId: "local", baseUrl: "http://127.0.0.1:9935/v1" })
+      rememberLaunchSessionId(launch, "shared-conversation")
+
+      const sent: Array<{ model: unknown; effort: unknown; session: string | undefined }> = []
+      globalThis.fetch = mock(async (_input: string | URL | Request, init?: RequestInit) => {
+        const headers = (init?.headers ?? {}) as Record<string, string>
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+        sent.push({
+          model: body.model,
+          effort: (body.output_config as { effort?: unknown } | undefined)?.effort,
+          session: headers["x-claude-code-session-id"],
+        })
+        return Response.json({
+          id: "msg-local-consult",
+          type: "message",
+          role: "assistant",
+          content: [{ type: "text", text: "Advice." }],
+          stop_reason: "end_turn",
+          stop_sequence: null,
+          usage: { input_tokens: 5, output_tokens: 2 },
+        })
+      }) as unknown as typeof fetch
+
+      for (const name of ["oracle", "advisor"] as const) {
+        const call = await rpc(
+          {
+            jsonrpc: "2.0",
+            id: name === "oracle" ? 98 : 99,
+            method: "tools/call",
+            params: { name, arguments: { query: "A or B?", context: "Evidence E." } },
+          },
+          { auth: `Bearer ${LOCAL_SESSION_NONCE}` },
+        )
+        expect(call.json.error).toBeUndefined()
+      }
+
+      expect(sent).toEqual([
+        { model: "oracle", effort: "high", session: "shared-conversation" },
+        { model: "advisor", effort: "high", session: "shared-conversation" },
+      ])
+    } finally {
+      state.sessionId = savedSessionId
+      configureLocalEgress({})
+      unregisterLaunch(launch.launchId)
+    }
+  })
+
   test("cheaplocal Oracle: the id learned from /v1/messages keys the consult", async () => {
     const SESSION_NONCE = "d".repeat(64)
     const launch = registerLaunch({

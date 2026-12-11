@@ -236,8 +236,10 @@ describe.each(LOCAL_PROFILES)("%s injects no claim about the endpoint", (profile
 })
 
 describe("advisor vocabulary follows the profile", () => {
-  test("local names no Advisor anywhere", () => {
-    expect(joined("local").toLowerCase()).not.toContain("advisor")
+  test("local names the Advisor it carries", () => {
+    for (const surface of SURFACE_NAMES) {
+      expect(text("local")[surface].toLowerCase()).toContain("advisor")
+    }
   })
 
   test("local2 names the Advisor it carries", () => {
@@ -246,12 +248,12 @@ describe("advisor vocabulary follows the profile", () => {
     }
   })
 
-  // `local2` grants `reviewer` a capped Advisor, so the exclusivity adjective
-  // is false on the one local profile that carries an Advisor at all. Fast and
-  // the standard surface keep the claim; that half is pinned in
-  // `tests/peer-mcp-personas.test.ts`.
-  test("local2 grants the reviewer the capped Advisor and says so", () => {
-    const surfaces = text("local2")
+  // Both local profiles grant `reviewer` a capped Advisor, so the exclusivity
+  // adjective is false on them. Fast and the standard surface keep the claim;
+  // that half is pinned in `tests/peer-mcp-personas.test.ts`.
+  test("local family grants the reviewer the capped Advisor and says so", () => {
+    for (const profile of ["local", "local2"] as const) {
+    const surfaces = text(profile)
     for (const surface of SURFACE_NAMES) {
       expect(surfaces[surface]).not.toContain("lead-only transcript-aware")
     }
@@ -260,14 +262,17 @@ describe("advisor vocabulary follows the profile", () => {
     }
     // The digest carries the grant in its escalation ladder rather than in the
     // prose above. Its own "lead-only" belongs to the Oracle, which really is
-    // lead-only on this profile.
+    // lead-only on these profiles.
     expect(surfaces.digest).toContain("lead and `reviewer`, capped")
+    }
   })
 
-  test("local makes no Advisor-exclusivity claim because it carries no Advisor", () => {
-    const all = joined("local")
-    expect(all).not.toContain("lead-only transcript-aware")
-    expect(all).not.toContain("available to the lead and `reviewer`")
+  test("neither local profile describes the Advisor as lead-only", () => {
+    for (const profile of ["local", "local2"] as const) {
+      const all = joined(profile)
+      expect(all).not.toContain("lead-only transcript-aware")
+      expect(all).not.toContain("Advisor is optional, non-binding, transcript-aware, and lead-only")
+    }
   })
 
   test("the local advisor descriptions name a Copilot-served model, not a stronger one", () => {
@@ -452,7 +457,7 @@ describe("General-Purpose promises no Plan handoff where no Plan agent exists", 
   }
 
   test.each([
-    ["local", { localProfile: true }],
+    ["local", { localProfile: true, advisorAvailable: true, advisorLocalConsult: true }],
     ["local2", { localProfile: true, advisorAvailable: true }],
     ["cheapest", { cheapestProfile: true }],
     ["balanced", { balancedProfile: true }],
