@@ -8,7 +8,9 @@
  * file covers the pieces in isolation so a failure names the layer.
  */
 
-import { describe, expect, test } from "bun:test"
+import { afterAll, describe, expect, test } from "bun:test"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 
 import {
   CONSULT_DIGEST_CLOSE,
@@ -465,5 +467,155 @@ describe("the generated extension's curation seam", () => {
     for (const profileId of ["local", "cheapest", "balanced"] as const) {
       expect(() => transpiler.transformSync(buildPiExtensionSource({ profileId }))).not.toThrow()
     }
+  })
+})
+
+/** Inside `node_modules` so nothing in lint or the test glob ever sees it. */
+const SEAM_SANDBOX = join(process.cwd(), "node_modules", ".cache", "gh-router-consult-seam")
+
+afterAll(() => {
+  rmSync(SEAM_SANDBOX, { recursive: true, force: true })
+})
+
+/**
+ * Execute the emitted extension and drive its `tool_call` handler the way Pi
+ * does.
+ *
+ * This block exists because the seam's first cut shipped INERT and its
+ * assertions stayed green: they compared the emitted allowlist against the same
+ * hand-written string the emitter used, so both sides were wrong together. A
+ * containment assertion cannot catch that class of bug — only running the
+ * handler with the name Pi actually passes can.
+ */
+describe("the curation seam, executed", () => {
+  async function loadSeam(profileId: PiProfileId = "local") {
+    const source = buildPiExtensionSource({ profileId })
+    mkdirSync(SEAM_SANDBOX, { recursive: true })
+    const file = join(SEAM_SANDBOX, `${profileId}.ts`)
+    writeFileSync(file, source, "utf8")
+    const handlers: Array<(event: unknown, ctx: unknown) => unknown> = []
+    const pi = {
+      on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => {
+        if (name === "tool_call") handlers.push(handler)
+      },
+      registerTool: () => {},
+      registerCommand: () => {},
+      registerShortcut: () => {},
+      registerProvider: () => {},
+      registerMessageRenderer: () => {},
+      registerStatusLine: () => {},
+      registerFooter: () => {},
+      addCustomEntry: () => {},
+      addMessage: () => {},
+      sendMessage: () => {},
+      setStatus: () => {},
+      setWidget: () => {},
+      getActiveTools: () => [],
+      setActiveTools: () => {},
+      getSessionId: () => "seam-session",
+      ui: {
+        notify: () => {},
+        setStatus: () => {},
+        setWidget: () => {},
+        select: async () => undefined,
+        editor: async () => undefined,
+        setEditorText: () => {},
+      },
+    }
+    const mod = (await import(file)) as { default: (pi: unknown) => void }
+    mod.default(pi)
+    return handlers
+  }
+
+  /** A session with one user turn, one assistant tool call and its result. */
+  const ctx = {
+    sessionManager: {
+      getSessionId: () => "seam-session",
+      buildContextEntries: () => [
+        { role: "user", content: [{ type: "text", text: "Split the auth gate." }] },
+        {
+          role: "assistant",
+          content: [
+            { type: "text", text: "Reading it now." },
+            { type: "toolCall", id: "t1", name: "read", arguments: { path: "src/auth.ts" } },
+          ],
+        },
+        { role: "toolResult", toolCallId: "t1", content: "export function login() {}" },
+      ],
+    },
+  }
+
+  const call = (toolName: string, context = "Verified: one predicate.") => ({
+    toolName,
+    input: { query: "Is one gate right?", context },
+  })
+
+  test("the name Pi actually passes is the one that matches", async () => {
+    // `mcp__gh_router_peers__*` — underscores, because Pi sanitizes the server
+    // key when it registers the tool. Driven from `piConsultToolName`, never a
+    // literal, so this cannot be wrong in the same way the emitter was.
+    const handlers = await loadSeam()
+    // Plan mode registers its own `tool_call` handler on every profile, so the
+    // seam is one of several; Pi runs them in order and each sees the previous
+    // handler's mutation, which is what this mirrors.
+    expect(handlers.length).toBeGreaterThan(1)
+    for (const tool of ["advisor", "oracle"] as const) {
+      const event = call(piConsultToolName(tool))
+      const input = event.input as { context: string }
+      for (const handler of handlers) await handler(event, ctx)
+      expect(input.context).toContain(CONSULT_DIGEST_OPEN)
+      expect(input.context).toContain(CONSULT_DIGEST_CLOSE)
+      expect(input.context.startsWith("Verified: one predicate.")).toBe(true)
+    }
+  })
+
+  test("the hyphenated `mcp.json` key does NOT match", async () => {
+    // The regression that made the feature inert, asserted directly: if the
+    // emitter ever goes back to the key spelling, this quietly turns into a
+    // no-op again, so the negative case is driven through the same handler.
+    const handlers = await loadSeam()
+    for (const tool of ["advisor", "oracle"] as const) {
+      const event = call(`mcp__gh-router-peers__${tool}`)
+      const input = event.input as { context: string }
+      for (const handler of handlers) await handler(event, ctx)
+      expect(input.context).toBe("Verified: one predicate.")
+    }
+  })
+
+  test("a quoted opener is not doubled, and an empty session is left alone", async () => {
+    const handlers = await loadSeam()
+    // Idempotent: a retried or already-enriched call must not nest.
+    const retried = call(piConsultToolName("oracle"), `brief\n\n${CONSULT_DIGEST_OPEN}\n[]\n${CONSULT_DIGEST_CLOSE}`)
+    for (const handler of handlers) await handler(retried, ctx)
+    expect((retried.input as { context: string }).context.split(CONSULT_DIGEST_OPEN).length - 1).toBe(1)
+
+    // Fail open: nothing to serialize means the call is untouched.
+    const bare = call(piConsultToolName("oracle"))
+    for (const handler of handlers) {
+      await handler(bare, { sessionManager: { buildContextEntries: () => [] } })
+    }
+    expect((bare.input as { context: string }).context).toBe("Verified: one predicate.")
+
+    // ...and a host without the API is not an error.
+    const legacy = call(piConsultToolName("oracle"))
+    for (const handler of handlers) await handler(legacy, { sessionManager: {} })
+    expect((legacy.input as { context: string }).context).toBe("Verified: one predicate.")
+  })
+
+  test("the digest is Pi's conversation mapped to the shape the renderer reads", async () => {
+    const handlers = await loadSeam()
+    const event = call(piConsultToolName("advisor"))
+    for (const handler of handlers) await handler(event, ctx)
+    const context = (event.input as { context: string }).context
+    const body = context.slice(context.indexOf(CONSULT_DIGEST_OPEN) + CONSULT_DIGEST_OPEN.length)
+      .replace(CONSULT_DIGEST_CLOSE, "")
+      .trim()
+    const digest = JSON.parse(body) as Array<{ role: string; content: Array<Record<string, unknown>> }>
+    // `toolCall` becomes `tool_use` and a `toolResult` message becomes a user
+    // `tool_result` block, which is what `renderConversationAsText` consumes.
+    expect(JSON.stringify(digest)).toContain('"tool_use"')
+    expect(JSON.stringify(digest)).toContain('"tool_result"')
+    expect(JSON.stringify(digest)).not.toContain("toolCall")
+    expect(digest.some((m) => m.role === "user")).toBe(true)
   })
 })
