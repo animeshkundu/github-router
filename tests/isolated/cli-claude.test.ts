@@ -1,5 +1,6 @@
 import { test, expect, mock, describe, beforeEach } from "bun:test"
 import { EventEmitter } from "node:events"
+import path from "node:path"
 
 // --- ExitError for process.exit mock ---
 class ExitError extends Error {
@@ -369,11 +370,48 @@ mock.module("~/lib/claude-md-injection", () => ({
   isUnderClaudeConfigMirrorRealpath: mock(async () => false),
   renameWithRetry: mock(async () => true),
   // The MCP handler is reached from claude.ts (claude.ts -> codex-mcp-config ->
-  // peer-mcp-personas -> routes/mcp/handler) and appends this contract to the
+  // peer-mcp-personas -> routes/mcp/handler) and appends these contracts to the
   // consult tool descriptions. Any named export requested through this mock has
-  // to exist or bun refuses the whole module, so it is stubbed like the rest.
+  // to exist or bun refuses the whole module — Bun 1.4.2 enforces this at load
+  // time while the 1.5 canary does not, which is why CI caught the missing local
+  // sibling after the local suite went green. The pin below keeps this mock in
+  // sync with every named import from the real module.
   FRESH_CONSULT_CONTRACT: "Consult the peers (test contract).",
+  FRESH_LOCAL_CONSULT_CONTRACT: "Consult the peers locally (test contract).",
+  // src/lib/codex-mcp-config.ts imports this statically, so the mock has to
+  // carry it too. The flat guard below catches any future named import.
+  GATHERING_SUBAGENT_CLAUSE: "## Gathering (test clause)",
 }))
+
+// Guard the shape of the module mock above without importing the mocked module:
+// read the source directly so the check cannot be fooled by mock.module().
+// Scan every named import of claude-md-injection under src/, not just the
+// transitive path of this one test — a future importer added elsewhere would
+// break this same test the moment cli-claude loads the new graph.
+describe("claude-md-injection module mock", () => {
+  test("covers every named import the source tree makes", async () => {
+    const srcDir = path.resolve(import.meta.dirname, "../../src")
+    const required = new Set<string>()
+    const importPattern =
+      /import\s*\{([^}]*)\}\s*from\s*["'][^"']*claude-md-injection["']/g
+    const walk = async (dir: string): Promise<void> => {
+      for await (const entry of new Bun.Glob("**/*.ts").scan(dir)) {
+        const source = await Bun.file(path.join(dir, entry)).text()
+        for (const match of source.matchAll(importPattern)) {
+          for (const clause of match[1]?.split(",") ?? []) {
+            const name = clause.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0]?.trim()
+            if (name) required.add(name)
+          }
+        }
+      }
+    }
+    await walk(srcDir)
+    const runtimeRequired = [...required].filter((name) => name !== "NativeAgentAvailability")
+    const mockKeys = new Set(Object.keys(await import("~/lib/claude-md-injection")))
+    const missing = runtimeRequired.filter((name) => !mockKeys.has(name))
+    expect(missing).toEqual([])
+  })
+})
 
 // launch.ts also exports buildLaunchCommand etc. — re-export the real
 // ones, but stub getCodexVersion so we don't shell out to `codex --version`.
