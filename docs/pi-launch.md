@@ -1135,30 +1135,48 @@ inline (`terminal.showImages`, kitty/iTerm2 auto-detect), and diffs
 render via Shiki in `pi-claude-code-ui`. All three are display-side —
 they change zero bytes on the wire to the model.
 
-## Terminal mode (regular by default)
+## Terminal mode (fullscreen by default)
 
-Pi defaults to `tuiMode: "fullscreen"`; the generated settings pin
-`"regular"`. Regular mode hands the screen back to the terminal: scrollback,
-select, copy and wheel scrolling are the terminal's own bindings, over the
-whole session, instead of an app-owned viewport that reimplements them. That
-is what most people mean by "mouse support" and it is the mode that keeps
-terminal-native search (`Ctrl+Shift+F`, `tmux copy-mode`) working.
+The generated settings match Pi's own default (`tuiMode: "fullscreen"`). Pi
+takes the alternate screen and owns scrollback, mouse selection, wheel and
+search — drag-select inside the transcript, the app scrollbar and Pi's
+alt-screen search are the stock experience. Pi's search is `ctrl+shift+f`
+(`ctrl+f` on Windows/WSL); in a browser tab a page-level binding may shadow it.
 
-Mouse is a fullscreen-only feature by Pi's design — regular mode deliberately
-leaves mouse input to the terminal, because the terminal owns the scrollback
-(`docs/tui.md` in the Pi package). Anyone who wants app-level mouse (drag
-selection inside the transcript, the app's own scrollbar) opts in per launch:
+Prefer the old terminal-native behaviour? Opt out per launch:
 
 ```bash
-github-router pi --tui-mode fullscreen
+github-router pi --tui-mode regular
 ```
 
-`--tui-mode` is not a router flag, so it passes straight through to Pi. The
-four fullscreen knobs are pinned to Pi's current defaults
-(`fullscreenExitOutput: "transcript"`, `fullscreenScrollbar: "auto"`,
-`fullscreenCopyOnSelect: true`, `fullscreenWheelScrollLines: "auto"`) rather
-than left absent, so the opt-in path cannot silently regress when a Pi release
-changes one of those defaults. They are inert in regular mode.
+Or set `"tuiMode": "regular"` in `~/.pi/agent/settings.json`; cosmetic
+user settings still win at launch-merge. `--tui-mode` is not a router flag, so
+it passes straight through to Pi and beats the settings file for that launch.
+
+The fullscreen knobs are pinned explicitly rather than left absent, so a Pi
+release cannot silently change the launch experience:
+
+| Setting | Value | Why |
+|---|---|---|
+| `fullscreenExitOutput` | `"transcript"` | exit replays the transcript into normal scrollback |
+| `fullscreenScrollbar` | `"auto"` | scrollbar appears when the viewport overflows |
+| `fullscreenCopyOnSelect` | `true` | drag-select copies; ai-or-die bridges it to the browser clipboard |
+| `fullscreenWheelScrollLines` | `1` | see below — deliberately **not** Pi's `"auto"` |
+
+Pi's `"auto"` wheel mode accelerates velocity to as many as 6 lines per wheel
+report on non-macOS hosts or over SSH. ai-or-die sets SSH markers for its
+clipboard bridge, and xterm.js emits one report per browser wheel event, so
+`"auto"` turns a trackpad flick into a multi-line-per-event jump. Pinning `1`
+makes each report move exactly one line on every OS, in a native terminal and
+in a browser tab. Native Windows/Linux users who prefer history-style wheel
+acceleration can override that one key in their own settings.
+
+In ai-or-die, paste/scroll/copy all work in a browser tab: it forwards SGR
+mouse, passes wheel through while Pi's alt screen is active, and bridges OSC
+52 to the browser clipboard (ai-or-die sets the SSH markers that enable it;
+elsewhere `PI_CLIPBOARD_OSC52=1` forces OSC 52). In fleet-gateway the terminal
+websocket is a raw pipe, so nothing between the browser and Pi rewrites the
+stream.
 
 `quietStartup: true` is also emitted: the router prints its own launch card
 before spawning Pi, so Pi's startup header plus its loaded-resource listing is

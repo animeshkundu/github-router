@@ -962,9 +962,21 @@ export const pi = defineCommand({
       )
     }
     void provisionAndIndexColbert()
+    // Fullscreen Pi takes the alt screen, so any write after launchChild would
+    // paint into its frame with no repaint. Collect the warning and emit it
+    // from onExitSummary, after Pi has restored the normal screen.
+    const advisories: string[] = []
+    let summaryEmitted = false
     void colbertDegradedWarning(undefined, { logsToFile: true })
       .then((warning) => {
-        if (warning) process.stderr.write(`${warning}\n`)
+        if (!warning) return
+        if (summaryEmitted) {
+          // We missed the exit-report window — the alt screen is gone by now,
+          // so a direct write is safe and the advisory is not silently lost.
+          process.stderr.write(`${warning}\n`)
+        } else {
+          advisories.push(warning)
+        }
       })
       .catch(() => {})
     void warmTreeSitterPool()
@@ -1100,18 +1112,20 @@ export const pi = defineCommand({
         // status line. Per-model credit splits stay verbose-only — they
         // imply billing-grade attribution the estimates can't support.
         onExitSummary: () => {
+          summaryEmitted = true
+          const parts = [...advisories]
           const snapshot = aicSnapshot()
-          if (snapshot.requests === 0 || snapshot.totalNanoAiu <= 0) {
-            return undefined
+          if (snapshot.requests > 0 && snapshot.totalNanoAiu > 0) {
+            const summary = formatAicExitSummary(snapshot, {
+              verbose: consola.level >= 4,
+            })
+            const table = formatDiscountedCostTable(
+              snapshot,
+              discountedUsdForSnapshot(snapshot),
+            )
+            parts.push(table ? `${summary}\n${table}` : summary)
           }
-          const summary = formatAicExitSummary(snapshot, {
-            verbose: consola.level >= 4,
-          })
-          const table = formatDiscountedCostTable(
-            snapshot,
-            discountedUsdForSnapshot(snapshot),
-          )
-          return table ? `${summary}\n${table}` : summary
+          return parts.length > 0 ? parts.join("\n") : undefined
         },
       },
     )

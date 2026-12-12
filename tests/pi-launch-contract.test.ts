@@ -92,6 +92,23 @@ const FLAG_COMBOS = [
   { peers: false, helpers: false, ui: false, searchEnabled: false, browseEnabled: false },
 ] as const
 
+describe("pi launch contract: tui mode", () => {
+  for (const profileId of PROFILES) {
+    for (const flags of FLAG_COMBOS) {
+      const tag = `${profileId} peers=${flags.peers} helpers=${flags.helpers} ui=${flags.ui}`
+      test(`${tag}: fullscreen default with unaccelerated wheel`, () => {
+        const settings = buildPiSettingsJson({
+          profileId,
+          catalog: [...VISION_CATALOG],
+          ...flags,
+        })
+        expect(settings.tuiMode).toBe("fullscreen")
+        expect(settings.fullscreenWheelScrollLines).toBe(1)
+      })
+    }
+  }
+})
+
 describe("pi launch contract: packages", () => {
   for (const profileId of PROFILES) {
     for (const flags of FLAG_COMBOS) {

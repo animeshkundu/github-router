@@ -995,12 +995,11 @@ export interface PiSettingsJson {
    */
   hideThinkingBlock?: boolean
   /**
-   * Interactive TUI mode. Pinned to `regular` (Pi's own default is
-   * `fullscreen`): the terminal keeps its native scrollback, so
-   * select/copy/scroll are the terminal's own bindings rather than an
-   * app-level reimplementation. `--tui-mode fullscreen` still reaches
-   * Pi through the passthrough args for anyone who prefers the
-   * app-owned viewport.
+   * Interactive TUI mode. Fullscreen is the default: Pi takes the alt screen
+   * and owns scrollback, mouse selection, wheel and search. This is also Pi's
+   * own default, so a router launch matches stock Pi. `--tui-mode regular`
+   * still reaches Pi through the passthrough args for anyone who prefers the
+   * terminal's native scrollback and bindings.
    */
   tuiMode?: "regular" | "fullscreen"
   /**
@@ -1012,9 +1011,10 @@ export interface PiSettingsJson {
   quietStartup?: boolean | "header"
   /**
    * The four fullscreen knobs below are PINNED to Pi's current
-   * defaults rather than left absent, so the `--tui-mode fullscreen`
-   * opt-in cannot silently regress when Pi changes a default. They are
-   * inert in the `regular` mode this launcher emits.
+   * defaults rather than left absent, so a Pi release cannot silently
+   * change the default fullscreen experience. The wheel value is the one
+   * deliberate deviation: `1` disables Pi's velocity acceleration so a
+   * browser-hosted wheel event cannot jump several lines at once.
    */
   fullscreenExitOutput?: "transcript" | "resume-hint"
   fullscreenScrollbar?: "auto" | "always" | "hidden"
@@ -1434,16 +1434,16 @@ export function buildPiSettingsJson(opts: {
     images: { autoResize: true, blockImages: false },
     transport: "auto",
     hideThinkingBlock: true,
-    // Terminal-native interaction by default: regular mode leaves
-    // scrollback and mouse selection to the terminal, which is what
-    // "mouse support" means for most users. The fullscreen knobs are
-    // pinned so opting in later is not a behavior change.
-    tuiMode: "regular",
+    // Fullscreen by default: the alt screen gives Pi app-owned mouse,
+    // scrollbar and search, matching Pi's own default. The wheel is pinned
+    // to one line so acceleration in Pi or pixel-to-line conversion in a
+    // browser cannot turn a single gesture into a multi-line jump.
+    tuiMode: "fullscreen",
     quietStartup: true,
     fullscreenExitOutput: "transcript",
     fullscreenScrollbar: "auto",
     fullscreenCopyOnSelect: true,
-    fullscreenWheelScrollLines: "auto",
+    fullscreenWheelScrollLines: 1,
     ...(ui
       ? {
           themeAdaptive: true,
