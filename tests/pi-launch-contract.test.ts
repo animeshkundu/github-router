@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import path from "node:path"
 
-import { collectPiPassthroughArgs, piArgs } from "~/pi"
+import { collectPiPassthroughArgs, passthroughHasTuiMode, piArgs } from "~/pi"
 import { piMirrorDir, piSessionsDir } from "~/lib/pi-paths"
 import {
   buildPiAgentFiles,
@@ -91,6 +91,23 @@ const FLAG_COMBOS = [
   { peers: false, helpers: true, ui: true, searchEnabled: false, browseEnabled: false },
   { peers: false, helpers: false, ui: false, searchEnabled: false, browseEnabled: false },
 ] as const
+
+describe("pi launch contract: tui mode", () => {
+  for (const profileId of PROFILES) {
+    for (const flags of FLAG_COMBOS) {
+      const tag = `${profileId} peers=${flags.peers} helpers=${flags.helpers} ui=${flags.ui}`
+      test(`${tag}: regular default with unaccelerated fullscreen wheel`, () => {
+        const settings = buildPiSettingsJson({
+          profileId,
+          catalog: [...VISION_CATALOG],
+          ...flags,
+        })
+        expect(settings.tuiMode).toBe("regular")
+        expect(settings.fullscreenWheelScrollLines).toBe(1)
+      })
+    }
+  }
+})
 
 describe("pi launch contract: packages", () => {
   for (const profileId of PROFILES) {
@@ -253,6 +270,28 @@ describe("pi launch contract: sessions survive a quit", () => {
     // Siblings under the app dir: `pi-sessions` next to the `pi-mirrors` root,
     // so the mirror sweep never walks into the history.
     expect(path.dirname(root)).toBe(path.dirname(path.dirname(mirror)))
+  })
+
+  test("--fullscreen is a router flag, not a passthrough", () => {
+    // Pi does not define --fullscreen. We consume it and translate it to
+    // --tui-mode fullscreen only when the caller did not pass an explicit
+    // mode; explicit Pi flags always win over the router shortcut.
+    expect(piArgs["fullscreen"]).toMatchObject({ type: "boolean", default: false })
+    expect(collectPiPassthroughArgs(["--fullscreen"], piArgs)).toEqual([])
+    expect(collectPiPassthroughArgs(["--", "--fullscreen"], piArgs)).toEqual([
+      "--fullscreen",
+    ])
+    expect(passthroughHasTuiMode(["--fullscreen"])).toBe(false)
+    expect(passthroughHasTuiMode(["--tui-mode", "regular"])).toBe(true)
+    expect(passthroughHasTuiMode(["--tui-mode=fullscreen"])).toBe(true)
+    expect(passthroughHasTuiMode(["--tui-mode=bad"])).toBe(false)
+    // After `--` everything is verbatim Pi input; it must not suppress the
+    // router shortcut by being mistaken for the router's own mode choice.
+    expect(passthroughHasTuiMode(["--", "--tui-mode", "regular"])).toBe(false)
+    expect(collectPiPassthroughArgs(["--", "--tui-mode", "regular"], piArgs)).toEqual([
+      "--tui-mode",
+      "regular",
+    ])
   })
 
   test("resume flags are forwarded untouched", () => {

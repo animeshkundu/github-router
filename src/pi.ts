@@ -142,6 +142,12 @@ export const piArgs = {
     description:
       "Refresh Pi in the background (throttled hourly): probe npm and queue a post-exit install when newer, without delaying launch. Set to false (--no-auto-update) to disable background updates (the install floor is still enforced).",
   },
+  fullscreen: {
+    type: "boolean" as const,
+    default: false,
+    description:
+      "Launch Pi in fullscreen TUI mode (alt screen, app-owned mouse, wheel and search). Default is regular mode with the terminal's native scrollback. Equivalent to --tui-mode fullscreen; an explicit --tui-mode always wins.",
+  },
   swe: {
     type: "boolean" as const,
     default: false,
@@ -186,6 +192,18 @@ export const piArgs = {
  * literal `--` flows verbatim. Local copy of the claude.ts walk so this
  * module doesn't import the Claude launch graph.
  */
+export function passthroughHasTuiMode(rawArgs: ReadonlyArray<string>): boolean {
+  for (let i = 0; i < rawArgs.length; i++) {
+    const token = rawArgs[i]
+    if (token === "--") break
+    if (token === "--tui-mode") return true
+    if (!token.startsWith("--tui-mode=")) continue
+    const value = token.slice("--tui-mode=".length)
+    if (value === "regular" || value === "fullscreen") return true
+  }
+  return false
+}
+
 export function collectPiPassthroughArgs(
   rawArgs: ReadonlyArray<string>,
   argsDef: ArgsDef,
@@ -962,9 +980,21 @@ export const pi = defineCommand({
       )
     }
     void provisionAndIndexColbert()
+    // Fullscreen Pi takes the alt screen, so any write after launchChild would
+    // paint into its frame with no repaint. Collect the warning and emit it
+    // from onExitSummary, after Pi has restored the normal screen.
+    const advisories: string[] = []
+    let summaryEmitted = false
     void colbertDegradedWarning(undefined, { logsToFile: true })
       .then((warning) => {
-        if (warning) process.stderr.write(`${warning}\n`)
+        if (!warning) return
+        if (summaryEmitted) {
+          // We missed the exit-report window — the alt screen is gone by now,
+          // so a direct write is safe and the advisory is not silently lost.
+          process.stderr.write(`${warning}\n`)
+        } else {
+          advisories.push(warning)
+        }
       })
       .catch(() => {})
     void warmTreeSitterPool()
@@ -998,6 +1028,9 @@ export const pi = defineCommand({
     })
 
     const extraArgs = collectPiPassthroughArgs(rawArgs, piArgs)
+    if (args.fullscreen === true && !passthroughHasTuiMode(rawArgs)) {
+      extraArgs.push("--tui-mode", "fullscreen")
+    }
     const lead = piLeadModel(profileId)
     const modelIds = piProfileModelIds(profileId, { peers: peersEnabled })
     // One elegant preamble (stderr, no reporter icons or timestamps).
@@ -1100,18 +1133,20 @@ export const pi = defineCommand({
         // status line. Per-model credit splits stay verbose-only — they
         // imply billing-grade attribution the estimates can't support.
         onExitSummary: () => {
+          summaryEmitted = true
+          const parts = [...advisories]
           const snapshot = aicSnapshot()
-          if (snapshot.requests === 0 || snapshot.totalNanoAiu <= 0) {
-            return undefined
+          if (snapshot.requests > 0 && snapshot.totalNanoAiu > 0) {
+            const summary = formatAicExitSummary(snapshot, {
+              verbose: consola.level >= 4,
+            })
+            const table = formatDiscountedCostTable(
+              snapshot,
+              discountedUsdForSnapshot(snapshot),
+            )
+            parts.push(table ? `${summary}\n${table}` : summary)
           }
-          const summary = formatAicExitSummary(snapshot, {
-            verbose: consola.level >= 4,
-          })
-          const table = formatDiscountedCostTable(
-            snapshot,
-            discountedUsdForSnapshot(snapshot),
-          )
-          return table ? `${summary}\n${table}` : summary
+          return parts.length > 0 ? parts.join("\n") : undefined
         },
       },
     )

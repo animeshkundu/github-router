@@ -716,8 +716,8 @@ describe("pi cosmetic user overrides", () => {
   })
 
   test("a user who prefers fullscreen keeps it", () => {
-    // The regular-mode default is OUR choice, not a policy: a user who has
-    // set their own terminal mode must not have it overwritten at launch.
+    // Fullscreen is an opt-in, not a prohibition: a user who has set their
+    // own terminal mode must not have it overwritten at launch.
     const overrides = applyCosmeticUserOverrides(
       {
         tuiMode: "fullscreen",
@@ -738,6 +738,14 @@ describe("pi cosmetic user overrides", () => {
       fullscreenExitOutput: "resume-hint",
     })
   })
+
+  test("a user who prefers regular mode keeps it", () => {
+    const overrides = applyCosmeticUserOverrides(
+      { tuiMode: "regular" },
+      built(),
+    )
+    expect(overrides).toEqual({ tuiMode: "regular" })
+  })
 })
 
 describe("pi tui defaults", () => {
@@ -749,9 +757,6 @@ describe("pi tui defaults", () => {
     })
 
   test("regular mode is the launch default", () => {
-    // Pi's own default is "fullscreen". Regular keeps the terminal's native
-    // scrollback, so select/copy/scroll are the terminal's bindings rather
-    // than an app-level reimplementation of them.
     expect(built().tuiMode).toBe("regular")
   })
 
@@ -759,15 +764,15 @@ describe("pi tui defaults", () => {
     expect(built().quietStartup).toBe(true)
   })
 
-  test("the fullscreen knobs are pinned so the opt-in path cannot regress", () => {
-    // Inert under `regular`, load-bearing the moment someone passes
-    // `--tui-mode fullscreen`: pinned to Pi's current defaults so a future Pi
-    // default change cannot silently alter a router launch.
+  test("the fullscreen knobs are pinned for --fullscreen launches", () => {
+    // These are load-bearing when fullscreen is selected: frozen to Pi's
+    // defaults except the wheel, pinned to 1 so browsers cannot turn one
+    // event into 6 lines.
     const s = built()
     expect(s.fullscreenExitOutput).toBe("transcript")
     expect(s.fullscreenScrollbar).toBe("auto")
     expect(s.fullscreenCopyOnSelect).toBe(true)
-    expect(s.fullscreenWheelScrollLines).toBe("auto")
+    expect(s.fullscreenWheelScrollLines).toBe(1)
   })
 
   test("project trust is never relaxed by the generated settings", () => {
