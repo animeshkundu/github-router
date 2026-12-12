@@ -1135,26 +1135,32 @@ inline (`terminal.showImages`, kitty/iTerm2 auto-detect), and diffs
 render via Shiki in `pi-claude-code-ui`. All three are display-side —
 they change zero bytes on the wire to the model.
 
-## Terminal mode (fullscreen by default)
+## Terminal mode (regular by default)
 
-The generated settings match Pi's own default (`tuiMode: "fullscreen"`). Pi
-takes the alternate screen and owns scrollback, mouse selection, wheel and
-search — drag-select inside the transcript, the app scrollbar and Pi's
-alt-screen search are the stock experience. Pi's search is `ctrl+shift+f`
-(`ctrl+f` on Windows/WSL); in a browser tab a page-level binding may shadow it.
+The generated settings use `tuiMode: "regular"`. The terminal keeps native
+scrollback, drag-selection, search and the usual scroll behaviour — the robust
+default across native terminals, browser tabs and Windows conhost setups.
 
-Prefer the old terminal-native behaviour? Opt out per launch:
+Opt into Pi's alternate-screen renderer per launch:
 
 ```bash
-github-router pi --tui-mode regular
+github-router pi --fullscreen
+# equivalent: github-router pi --tui-mode fullscreen
 ```
 
-Or set `"tuiMode": "regular"` in `~/.pi/agent/settings.json`; cosmetic
-user settings still win at launch-merge. `--tui-mode` is not a router flag, so
-it passes straight through to Pi and beats the settings file for that launch.
+Pi then owns the viewport, mouse selection, wheel and search — drag-select
+inside the transcript, the app scrollbar and Pi's alt-screen search are the
+fullscreen experience. Pi's search is `ctrl+shift+f` (`ctrl+f` on
+Windows/WSL); in a browser tab a page-level binding may shadow it.
+
+An explicit `--tui-mode fullscreen|regular` always wins over `--fullscreen`.
+`--tui-mode` is not a router flag, so it passes straight through to Pi and
+beats the settings file for that launch. You can also set
+`"tuiMode": "fullscreen"` in `~/.pi/agent/settings.json`; cosmetic user
+settings still win at launch-merge.
 
 The fullscreen knobs are pinned explicitly rather than left absent, so a Pi
-release cannot silently change the launch experience:
+release cannot silently change the opt-in fullscreen experience:
 
 | Setting | Value | Why |
 |---|---|---|

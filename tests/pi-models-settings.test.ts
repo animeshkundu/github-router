@@ -716,7 +716,7 @@ describe("pi cosmetic user overrides", () => {
   })
 
   test("a user who prefers fullscreen keeps it", () => {
-    // Fullscreen is OUR default, not a policy: a user who has set their
+    // Fullscreen is an opt-in, not a prohibition: a user who has set their
     // own terminal mode must not have it overwritten at launch.
     const overrides = applyCosmeticUserOverrides(
       {
@@ -756,17 +756,18 @@ describe("pi tui defaults", () => {
       browseEnabled: false,
     })
 
-  test("fullscreen mode is the launch default", () => {
-    expect(built().tuiMode).toBe("fullscreen")
+  test("regular mode is the launch default", () => {
+    expect(built().tuiMode).toBe("regular")
   })
 
   test("the startup banner is suppressed because the router prints its own", () => {
     expect(built().quietStartup).toBe(true)
   })
 
-  test("the fullscreen knobs are pinned because they now drive the default", () => {
-    // These are load-bearing in fullscreen: frozen to Pi's defaults except
-    // the wheel, pinned to 1 so browsers cannot turn one event into 6 lines.
+  test("the fullscreen knobs are pinned for --fullscreen launches", () => {
+    // These are load-bearing when fullscreen is selected: frozen to Pi's
+    // defaults except the wheel, pinned to 1 so browsers cannot turn one
+    // event into 6 lines.
     const s = built()
     expect(s.fullscreenExitOutput).toBe("transcript")
     expect(s.fullscreenScrollbar).toBe("auto")

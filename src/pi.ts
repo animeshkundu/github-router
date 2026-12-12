@@ -142,6 +142,12 @@ export const piArgs = {
     description:
       "Refresh Pi in the background (throttled hourly): probe npm and queue a post-exit install when newer, without delaying launch. Set to false (--no-auto-update) to disable background updates (the install floor is still enforced).",
   },
+  fullscreen: {
+    type: "boolean" as const,
+    default: false,
+    description:
+      "Launch Pi in fullscreen TUI mode (alt screen, app-owned mouse, wheel and search). Default is regular mode with the terminal's native scrollback. Equivalent to --tui-mode fullscreen; an explicit --tui-mode always wins.",
+  },
   swe: {
     type: "boolean" as const,
     default: false,
@@ -186,6 +192,18 @@ export const piArgs = {
  * literal `--` flows verbatim. Local copy of the claude.ts walk so this
  * module doesn't import the Claude launch graph.
  */
+export function passthroughHasTuiMode(rawArgs: ReadonlyArray<string>): boolean {
+  for (let i = 0; i < rawArgs.length; i++) {
+    const token = rawArgs[i]
+    if (token === "--") break
+    if (token === "--tui-mode") return true
+    if (!token.startsWith("--tui-mode=")) continue
+    const value = token.slice("--tui-mode=".length)
+    if (value === "regular" || value === "fullscreen") return true
+  }
+  return false
+}
+
 export function collectPiPassthroughArgs(
   rawArgs: ReadonlyArray<string>,
   argsDef: ArgsDef,
@@ -1010,6 +1028,9 @@ export const pi = defineCommand({
     })
 
     const extraArgs = collectPiPassthroughArgs(rawArgs, piArgs)
+    if (args.fullscreen === true && !passthroughHasTuiMode(rawArgs)) {
+      extraArgs.push("--tui-mode", "fullscreen")
+    }
     const lead = piLeadModel(profileId)
     const modelIds = piProfileModelIds(profileId, { peers: peersEnabled })
     // One elegant preamble (stderr, no reporter icons or timestamps).

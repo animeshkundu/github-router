@@ -995,11 +995,10 @@ export interface PiSettingsJson {
    */
   hideThinkingBlock?: boolean
   /**
-   * Interactive TUI mode. Fullscreen is the default: Pi takes the alt screen
-   * and owns scrollback, mouse selection, wheel and search. This is also Pi's
-   * own default, so a router launch matches stock Pi. `--tui-mode regular`
-   * still reaches Pi through the passthrough args for anyone who prefers the
-   * terminal's native scrollback and bindings.
+   * Interactive TUI mode. Regular is the default: the terminal keeps native
+   * scrollback, selection and search. `--fullscreen` (or an explicit
+   * `--tui-mode fullscreen`) opts into Pi's alt-screen renderer, which owns
+   * its own viewport, mouse, wheel and search.
    */
   tuiMode?: "regular" | "fullscreen"
   /**
@@ -1012,9 +1011,10 @@ export interface PiSettingsJson {
   /**
    * The four fullscreen knobs below are PINNED to Pi's current
    * defaults rather than left absent, so a Pi release cannot silently
-   * change the default fullscreen experience. The wheel value is the one
-   * deliberate deviation: `1` disables Pi's velocity acceleration so a
-   * browser-hosted wheel event cannot jump several lines at once.
+   * change the opt-in fullscreen experience. They are inert in the default
+   * regular mode. The wheel value is the one deliberate deviation: `1`
+   * disables Pi's velocity acceleration so a browser-hosted wheel event
+   * cannot jump several lines at once.
    */
   fullscreenExitOutput?: "transcript" | "resume-hint"
   fullscreenScrollbar?: "auto" | "always" | "hidden"
@@ -1434,11 +1434,10 @@ export function buildPiSettingsJson(opts: {
     images: { autoResize: true, blockImages: false },
     transport: "auto",
     hideThinkingBlock: true,
-    // Fullscreen by default: the alt screen gives Pi app-owned mouse,
-    // scrollbar and search, matching Pi's own default. The wheel is pinned
-    // to one line so acceleration in Pi or pixel-to-line conversion in a
-    // browser cannot turn a single gesture into a multi-line jump.
-    tuiMode: "fullscreen",
+    // Regular by default: the terminal keeps native scrollback, selection
+    // and search. `--fullscreen` opts into Pi's alt screen with a one-line
+    // wheel so browser events cannot turn one gesture into a multi-line jump.
+    tuiMode: "regular",
     quietStartup: true,
     fullscreenExitOutput: "transcript",
     fullscreenScrollbar: "auto",
