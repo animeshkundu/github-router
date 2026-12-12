@@ -267,10 +267,11 @@ describe("advisorSystemPrompt reviewer profile", () => {
   })
 
   test("the local variant drops the weaker/faster framing and keeps the contract", () => {
-    // `-m local2` cannot observe which model answers its endpoint, so the
+    // A local-endpoint profile cannot observe which model answers its endpoint,
+    // so the
     // mentor clause may not name or grade it. Everything the advisor needs to
     // act stays: the verdict shape, the round cap, and the evidence demand.
-    const prompt = advisorSystemPrompt(false, false, false, true, true, true)
+    const prompt = advisorSystemPrompt(false, false, false, true, true, true, true)
     expect(prompt).toContain("You are advising a reviewer model")
     // A rank over the reviewer is itself a claim about a model the launch
     // cannot see, so the local clause carries none.

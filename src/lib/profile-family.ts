@@ -191,16 +191,47 @@ export function consultBriefGateApplies(
 }
 
 /**
- * The `local2` contract including its Advisor block.
+ * Whether a consult on this profile gets a PROXY-ASSEMBLED brief.
  *
- * A dedicated accessor rather than a widening of `localContractFor`: the base
- * local contract has NO advisor fields at the type level (Advisor-free by
- * design), so reading `localContractFor(id).advisorModel` is a type error on
- * the union. Every advisor site therefore has to name `local2` to reach this
- * function — which is exactly the property the contract's doc asks for.
+ * This is the set Claude's native Advisor already curates: the whole cheapest
+ * family (`cheapest`, `cheapest2`, `cheaplocal`) plus the whole local family
+ * (`local`, `local2`). It exists so the two front-ends cannot diverge: Pi's
+ * `advisor`/`oracle` MCP tools and Claude's native advisor tool describe the
+ * same role, and on these profiles they must receive the same quality of
+ * brief rather than one curated view and one hand-written summary.
+ *
+ * Deliberately NOT `consultBriefGateApplies`: that predicate is narrower (it
+ * excludes `cheapest`/`cheapest2`, whose consults are billed Copilot calls
+ * where a CJK character is a prompt-quality issue rather than evidence of a
+ * mis-assembled brief). Curation and language-gating answer different
+ * questions, so they stay separate predicates instead of one that has to mean
+ * two things.
  */
-export function local2AdvisorContract(): typeof LOCAL2_PROFILE_CONTRACT {
-  return LOCAL2_PROFILE_CONTRACT
+export function consultIsCurated(
+  profileId: string | null | undefined,
+): boolean {
+  return isCheapestFamily(profileId) || isLocalFamily(profileId)
+}
+
+/**
+ * Whether a consult on this LAUNCH gets a proxy-assembled brief, which is
+ * {@link consultIsCurated} narrowed to the front-end that can produce one.
+ *
+ * The two are different questions and the difference is not academic. Curation
+ * needs a session serialization, and the only thing that can produce one is
+ * Pi's generated extension, which appends it to the consult's `context` before
+ * dispatch (`./pi-consult-section`). Claude Code reaches the same MCP tools on
+ * the same profiles and sends no digest, so a `tools/list` description keyed on
+ * the profile alone told that session "a bounded session transcript is appended
+ * automatically — do not paste the transcript yourself", about a call nothing
+ * would enrich and a transcript the model then withheld. `undefined` (an
+ * unbound launch, or a launcher that has not been taught to set it) is not Pi,
+ * so it gets the stock wording rather than a false promise.
+ */
+export function consultBriefIsCurated(
+  launch: { profileId: string | null | undefined; surface?: "pi" | "claude" },
+): boolean {
+  return launch.surface === "pi" && consultIsCurated(launch.profileId)
 }
 
 /**

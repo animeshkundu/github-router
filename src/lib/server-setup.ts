@@ -1605,20 +1605,6 @@ export function getClaudeCodeEnvVars(
     }
   }
 
-  // `-m local` is Advisor-free by design. The enable above is unconditional
-  // because every other profile either has a server-side Advisor or talks to
-  // Copilot, which tolerates an advertised tool it never calls; a local
-  // endpoint makes no such promise, and we have deliberately refused to assume
-  // anything about it. The documented hard opt-out is the lever, seeded after
-  // the loop so it cannot be undone, and the enable is dropped so the child
-  // env does not carry both. `local2` keeps the tool: that IS its Advisor.
-  if (launchProfileId === "local") {
-    delete vars.CLAUDE_CODE_ENABLE_EXPERIMENTAL_ADVISOR_TOOL
-    if (process.env.CLAUDE_CODE_DISABLE_ADVISOR_TOOL === undefined) {
-      vars.CLAUDE_CODE_DISABLE_ADVISOR_TOOL = "1"
-    }
-  }
-
   // Profile-specific non-Claude `/model` rows are injected through the
   // supported `modelPicker` setting after the per-launch config mirror exists.
   // Do not enable gateway discovery here: Claude Code 2.1.258+ refreshes it

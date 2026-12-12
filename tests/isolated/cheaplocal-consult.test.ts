@@ -8,10 +8,13 @@
 //
 //   - the LEAD turn stays on Copilot's `/responses`, and so does the
 //     continuation after an advisor round;
+//   - `local` shares this transport, so the framing here is not unique to
+//     this profile: both local-endpoint consults use the opaque ids published
+//     by the endpoint (`advisor` / `oracle`).
 //   - the CONSULT leaves for the operator's endpoint with the minimal Anthropic
 //     body and no Copilot credential, no catalog lookup and no model-shaped
 //     knob. The one request-level setting it does carry is
-//     `output_config.effort: "max"`, which the profile declares for its two
+//     `output_config.effort: "high"`, which the profile declares for its two
 //     consultants rather than discovers from the endpoint;
 //   - both halves of the redaction contract hold: the caller is told to replace
 //     credentials with placeholders before writing a brief, and the consultant
@@ -31,7 +34,10 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test"
 
 import { __resetAicLedgerForTests, aicSnapshot } from "~/lib/aic-ledger"
-import { CHEAPLOCAL_PROFILE_ADVISOR_CLIENT_MODEL } from "~/lib/cheaplocal-profile-contract"
+import {
+  CHEAPLOCAL_PROFILE_ADVISOR_CLIENT_MODEL,
+  CHEAPLOCAL_PROFILE_CONTRACT,
+} from "~/lib/cheaplocal-profile-contract"
 import {
   clearLaunchRegistry,
   registerLaunch,
@@ -347,7 +353,7 @@ describe("the cheaplocal lead consult leaves Copilot", () => {
     const consult = localCall(captured)
     // Exactly these five fields. `output_config` is the one shape here that
     // describes the REQUEST rather than the endpoint: the operator declared
-    // `max` effort for the two consults, so it is a setting, not a claim about
+    // `high` effort for the two consults, so it is a setting, not a claim about
     // what answers. Everything else an Anthropic request may carry (thinking,
     // cache_control, stream, tools) would be exactly such a claim, and the
     // profile has never been told anything about the model behind the
@@ -360,10 +366,10 @@ describe("the cheaplocal lead consult leaves Copilot", () => {
       "system",
     ])
     expect(consult.body.output_config).toEqual({ effort: LOCAL_CONSULT_EFFORT })
-    expect(consult.body.output_config).toEqual({ effort: "max" })
+    expect(LOCAL_CONSULT_EFFORT).toBe("high")
     // The plan's bare id. Not `claude-opus-5.5`, not decorated: the proxy does
     // not resolve a local slug through the Copilot catalog.
-    expect(consult.body.model).toBe("opus")
+    expect(consult.body.model).toBe(CHEAPLOCAL_PROFILE_CONTRACT.advisorModel)
     expect(consult.body.max_tokens).toBe(LOCAL_CONSULT_MAX_OUTPUT_TOKENS)
     expect(consult.body.max_tokens).toBe(4096)
     expect(typeof consult.body.system).toBe("string")
@@ -427,10 +433,11 @@ describe("the cheaplocal lead consult leaves Copilot", () => {
     expect(response.status).toBe(200)
     await response.text()
 
-    expect(localCall(captured).body.model).toBe("opus")
+    expect(localCall(captured).body.model).toBe(CHEAPLOCAL_PROFILE_CONTRACT.advisorModel)
     // The raw id, not a catalog-resolved Claude slug: filing a free local turn
     // under a Copilot model would be a false attribution.
-    expect(aicSnapshot().perModel["opus"]).toEqual({ nanoAiu: 0, requests: 1 })
+    expect(aicSnapshot().perModel.advisor).toEqual({ nanoAiu: 0, requests: 1 })
+    expect(aicSnapshot().perModel.opus).toBeUndefined()
     expect(aicSnapshot().perModel["claude-opus-5.5"]).toBeUndefined()
   })
 
@@ -484,13 +491,13 @@ describe("the client-visible Advisor pin and the handler agree", () => {
 
     expect(response.status).toBe(200)
     expect(await response.text()).toContain("advisor_tool_result")
-    expect(localCall(captured).body.model).toBe("opus")
+    expect(localCall(captured).body.model).toBe(CHEAPLOCAL_PROFILE_CONTRACT.advisorModel)
   })
 
   test("a drifted Advisor identity is refused with profile-specific guidance", async () => {
-    // The canonicalized form Claude Code produced for `--advisor opus`. It must
-    // still be caught, and the repair it names must be the label this profile
-    // actually pins.
+    // A genuinely foreign id, canonicalized by Claude Code's own alias
+    // registry. It must still be caught, and the repair it names must be the
+    // label this profile actually pins.
     const response = await server.request(
       "/v1/messages",
       requestOptions(undefined, requestBodyWithAdvisorModel("claude-opus-5.5")),
@@ -517,7 +524,7 @@ describe("the cheaplocal reviewer consult takes the same path", () => {
 
     const consult = localCall(captured)
     expect(consult.url).toBe(`${LOCAL_BASE}/messages`)
-    expect(consult.body.model).toBe("opus")
+    expect(consult.body.model).toBe(CHEAPLOCAL_PROFILE_CONTRACT.advisorModel)
     expect(consult.body.max_tokens).toBe(LOCAL_CONSULT_MAX_OUTPUT_TOKENS)
 
     const system = String(consult.body.system)

@@ -17,7 +17,6 @@ import {
   isCheaplocalProfile,
   isLocalFamily,
   isPinnedLaunchProfile,
-  local2AdvisorContract,
   localContractFor,
 } from "./profile-family"
 
@@ -240,10 +239,10 @@ export interface NativeAgentAvailability {
    *  same restricted roster prose Sol-led with its Grok Oracle (never astra),
    *  likewise without a `Plan` role. The local pair (`"local"`/`"local2"`)
    *  selects the cheapest-shaped restricted roster, because the local endpoint
-   *  serves its own `opus`/`sonnet`/`haiku` tiers and inherits the cheapest
-   *  prompts; the model labels are the tier names, and Oracle stays the
-   *  Copilot-served `gpt-6.2-sol` consult. `"local"` has no Advisor at all, so
-   *  no local clause may name one. When set,
+   *  serves its own tier ids and the two opaque consult ids, and inherits the
+   *  cheapest prompts; the model labels are the tier names. Both local members
+   *  carry an Advisor — only its transport differs (`local2`'s is the
+   *  Copilot-served `gpt-6.2-sol` consult). When set,
    *  `buildNativeReachClauses` and
    *  `buildOperatingDefaultsDirective` return a short, self-contained
    *  rendering naming only the profile's own natives
@@ -501,15 +500,16 @@ export const CHEAPEST_CONSULT_CONTRACT_POINTER =
   "Consulting `advisor`/`oracle` (small budget, ~8-10 calls — choose wisely): use them for how/what — shortest path, what to consider, planning, strategy, direction — never for anything a search, read, or run settles, nor for routine progress, reassurance, or completion ritual; do not spend one where `reviewer` (verification) or `oracle` (a self-contained technical trade-off) owns the moment. Full how-to (when to spend, the call brief, the discriminator) is in your CLAUDE.md project instructions.\n\n"
 
 /**
- * Transport sibling of `CHEAPEST_CONSULT_CONTRACT` for the `cheaplocal`
- * profile, whose Advisor and Oracle answer from the local endpoint.
+ * Transport sibling of `CHEAPEST_CONSULT_CONTRACT` for the local-consult
+ * profiles (`local`, `cheaplocal`), whose Advisor and Oracle answer from the
+ * local endpoint.
  *
  * The body is the cheapest contract's, with three consultant-facing claims
  * replaced and one instruction added: the reader is named by role instead of
  * by model, the budget no longer prices the consult in money, the judgment-call
  * anchor no longer asserts that the consultant's knowledge may be stale, and
  * the brief-writing sentence gains the caller half of the redaction contract
- * (`LOCAL_CONSULT_REDACTION_LINE`) because this is the profile whose briefs
+ * (`LOCAL_CONSULT_REDACTION_LINE`) because these are the profiles whose briefs
  * leave Copilot for an endpoint the operator runs. Those four are the whole
  * difference: the budget count, the anchors, the disqualifiers and the
  * discriminator are all about the WORK and stay verbatim. A name, window,
@@ -521,7 +521,7 @@ export const CHEAPEST_CONSULT_CONTRACT_POINTER =
  * plus the absence of any model name in the result). The pointer above is
  * reused verbatim — it prices nothing and names no model.
  */
-export const CHEAPLOCAL_CONSULT_CONTRACT = CHEAPEST_CONSULT_CONTRACT.replace(
+export const LOCAL_CONSULT_ADVISOR_CONTRACT = CHEAPEST_CONSULT_CONTRACT.replace(
   "Sol reads a curated view of this session",
   "the Advisor reads a curated view of this session",
 )
@@ -539,24 +539,45 @@ export const CHEAPLOCAL_CONSULT_CONTRACT = CHEAPEST_CONSULT_CONTRACT.replace(
   )
 
 /**
- * Transport sibling of `CHEAPEST_CONSULT_CONTRACT` for a front-end whose
- * consultant receives no transcript at all.
+ * Transport sibling of `CHEAPEST_CONSULT_CONTRACT` for the Pi front-end.
  *
  * The body is the cheapest contract's, with the one transport sentence
- * replaced: instead of "Sol reads a curated view of this session", the lead is
- * told to make the brief self-contained because the Advisor reads only what
- * the lead writes. Everything else — budget, anchors, disqualifiers,
- * discriminator — is identical, so the consult policy cannot drift between
- * the two front-ends.
+ * replaced. Pi's consultants are MCP tools, so the extension serializes a
+ * bounded session view into the consult's own `context` argument before
+ * dispatch (`./pi-consult-curation`), and the proxy rebuilds the same layered
+ * brief the Claude path sends. What the lead must still write is the brief —
+ * the transcript gives the consultant the session, not the decision.
  *
- * Used by the Pi launcher, whose `advisor` subagent is `defaultContext:
- * fresh` with a read-only toolset: it never sees the lead's conversation, so
- * the curated-view sentence would be false there. The Claude launcher keeps
- * `CHEAPEST_CONSULT_CONTRACT`, which describes what its curated path really
- * sends.
+ * This used to say "the Advisor reads only what you write", which described a
+ * Pi that shipped a fresh subagent per consult. It ships MCP tools and a
+ * digest now, so that sentence would tell the lead to under-write a brief the
+ * consultant is already being handed the session for. Everything else —
+ * budget, anchors, disqualifiers, discriminator — is identical, so the consult
+ * policy cannot drift between the two front-ends.
  */
 export const FRESH_CONSULT_CONTRACT =
-  "Consulting `advisor` and `oracle` (a small budget — choose wisely): you have roughly 8-10 advisor calls for this session, and each costs real time and money, so spend them only where direction changes the outcome. Advisor and Oracle give you COUNSEL on HOW — and sometimes WHAT — to do: the shortest path, what to consider or look at, planning, strategy, and direction. They never replace evidence you can gather yourself: anything a search, read, build, test, or run can settle, settle it yourself — never spend a consult on it. Spend a consult on: (1) a pre-commit framing check, after you have oriented but before you lock an approach on a non-trivial task; (2) an unresolvable judgment call — conflicting evidence, or a stale-knowledge / high-consequence risk or severity call; (3) a pre-presentation framing check on the final plan. Do NOT spend one on routine progress, reassurance, completion ritual, or a moment that belongs to `reviewer` (verify/reproduce a change) or `oracle` (a self-contained technical/algorithmic/spec/architectural trade-off). Discriminator: session-trajectory / framing / momentum questions and how-to-approach go to `advisor`; self-contained technical/architectural trade-offs go to `oracle`; verification and reproduction go to `reviewer`; facts go to direct evidence. How to call: make the brief self-contained — the Advisor reads only what you write — so state the objective, your current job, what you verified / suspect is missing / ruled irrelevant, your confidence and what being wrong would cost, and one neutral question phrased with any competing hypotheses. Never paste raw tool output or ask it to \"review the whole thing\". State your confidence after you have committed to a position, not before, and weigh the reply against verified repository evidence — counsel is direction, not dictation, and you own the decision.\n\n"
+  "Consulting `advisor` and `oracle` (a small budget — choose wisely): you have roughly 8-10 advisor calls for this session, and each costs real time and money, so spend them only where direction changes the outcome. Advisor and Oracle give you COUNSEL on HOW — and sometimes WHAT — to do: the shortest path, what to consider or look at, planning, strategy, and direction. They never replace evidence you can gather yourself: anything a search, read, build, test, or run can settle, settle it yourself — never spend a consult on it. Spend a consult on: (1) a pre-commit framing check, after you have oriented but before you lock an approach on a non-trivial task; (2) an unresolvable judgment call — conflicting evidence, or a stale-knowledge / high-consequence risk or severity call; (3) a pre-presentation framing check on the final plan. Do NOT spend one on routine progress, reassurance, completion ritual, or a moment that belongs to `reviewer` (verify/reproduce a change) or `oracle` (a self-contained technical/algorithmic/spec/architectural trade-off). Discriminator: session-trajectory / framing / momentum questions and how-to-approach go to `advisor`; self-contained technical/architectural trade-offs go to `oracle`; verification and reproduction go to `reviewer`; facts go to direct evidence. How to call: the harness appends a bounded transcript of this session to your `context` automatically, so write the brief that transcript cannot: the objective, your current job, what you verified / suspect is missing / ruled irrelevant, your confidence and what being wrong would cost, and one neutral question phrased with any competing hypotheses. Do not paste raw tool output or ask it to \"review the whole thing\" — it already has the transcript. State your confidence after you have committed to a position, not before, and weigh the reply against verified repository evidence — counsel is direction, not dictation, and you own the decision.\n\n"
+
+/**
+ * Fresh-context sibling for a local-consult front-end.
+ *
+ * The body is the Pi-facing contract's, with the two consultant-facing claims
+ * that cannot be made about an endpoint this proxy does not describe removed:
+ * the budget prices the consult in time rather than money, and the
+ * judgment-call anchor no longer asserts stale knowledge. The caller's
+ * redaction instruction is added because these briefs leave Copilot. Derived
+ * rather than retyped so the policy cannot drift from the Copilot variant.
+ */
+export const FRESH_LOCAL_CONSULT_CONTRACT = FRESH_CONSULT_CONTRACT
+  .replace("each costs real time and money", "each costs real time")
+  .replace(
+    "a stale-knowledge / high-consequence risk or severity call",
+    "a high-consequence risk or severity call",
+  )
+  .replace(
+    "Do not paste raw tool output",
+    `${LOCAL_CONSULT_REDACTION_LINE} Do not paste raw tool output`,
+  )
 
 /**
  * Oracle-only sibling of `CHEAPEST_CONSULT_CONTRACT` for a launch that carries
@@ -692,15 +713,16 @@ export function buildOperatingDefaultsDirective(
     const isCheapest = isCheapestFamily(opts.profile)
     const isBalanced = isBalancedFamily(opts.profile)
     const isLocal = isLocalFamily(opts.profile)
-    // `local` is Advisor-free; only `local2` carries one.
-    const hasAdvisor = !isBalanced && !(isLocal && opts.profile !== "local2")
+    // Every pinned profile except the balanced family carries an Advisor;
+    // the transport differs between the two local members.
+    const hasAdvisor = !isBalanced
     // Every profile has an Oracle, including both local ones: `local` consults
     // the endpoint its lead already uses (`consultTransport: "local"`) and
     // `local2` bills a Copilot consult. The egress policy is about Copilot
     // MODELS, not about consultants, so presence is not a per-family question.
     const hasOracle = true
-    // The cheapest family and `local2` grant `reviewer` a capped Advisor
-    // (at most 5 rounds per review), so "lead-only" is false on those
+    // The cheapest family and both local profiles grant `reviewer` a capped
+    // Advisor (at most 5 rounds per review), so "lead-only" is false on those
     // launches; the surfaces below say who else may consult instead.
     const advisorReviewerGranted = hasAdvisor && (isCheapest || isLocal)
     const profileLabel = isLocal
@@ -837,8 +859,7 @@ export function buildOperatingDefaultsDirective(
         + ". Handle trivial, surgical, single-file, or single-command tasks directly; you do not need to justify skipping delegation. "
         + "`Explore` may be used for discovery spanning more than a couple of files; `General-Purpose` for mixed multi-step execution; `reviewer` for behavior-changing or risk-sensitive changes. "
         + "In plan mode, produce the plan and acceptance criteria directly and do not edit files"
-        // `local` has no Advisor, and naming one would point the lead at a tool
-        // this session cannot reach.
+        // Every pinned profile except the balanced family carries an Advisor.
         + (hasAdvisor ? "; before presenting the final plan to the user, consult `advisor` once for a framing check. " : ". ")
         + disciplineOpener
         + "verify by execution rather than memory; before a non-trivial task, write a short plan (steps, files involved, the check settling each step) and execute it; persist through tool failures with a rephrased attempt before asking the user; stop searching when further results stop changing the answer; tag claims verified, inferred, or unverified — never state that something passes, compiles, or is covered without observed output. "
@@ -846,7 +867,7 @@ export function buildOperatingDefaultsDirective(
         + "Delegation graph: the lead may invoke all three; `General-Purpose` may invoke `reviewer`; " + leadLeaf + " cannot invoke native subagents.\n\n"
         + (hasAdvisor
           ? consultIsLocal
-            ? CHEAPLOCAL_CONSULT_CONTRACT
+            ? LOCAL_CONSULT_ADVISOR_CONTRACT
             : CHEAPEST_CONSULT_CONTRACT
           : hasOracle
             ? consultIsLocal
@@ -902,11 +923,10 @@ export function buildOperatingDefaultsDirective(
           ? PIPELINE_SKILLS_AWARENESS_NO_PLAN_AGENT
           : PIPELINE_SKILLS_AWARENESS}\n\n`
     // Balanced has no Advisor, so Oracle is its only consultant, framed as a
-    // second opinion on a precise question — never a discovery tool. `local`
-    // has neither consultant and never reaches this branch. For unknowns, only
-    // search (then Explore) helps. Cheapest, balanced, and local have no Plan
-    // role, so Oracle is lead-only there; fast/cheap/cheap1m keep lead-and-Plan
-    // Oracle access.
+    // second opinion on a precise question — never a discovery tool. For
+    // unknowns, only search (then Explore) helps. Cheapest, balanced, and
+    // local have no Plan role, so Oracle is lead-only there; fast/cheap/cheap1m
+    // keep lead-and-Plan Oracle access.
     const oracleLeadOnly = isCheapest || isBalanced || isLocal
     // Cost framing is a claim about the endpoint being billed. A local launch
     // bills the operator's own endpoint at a rate this profile knows nothing
@@ -1012,15 +1032,16 @@ export function buildOperatingDefaultsDigest(
     const isCheapest = isCheapestFamily(opts.profile)
     const isBalanced = isBalancedFamily(opts.profile)
     const isLocal = isLocalFamily(opts.profile)
-    // `local` is Advisor-free; only `local2` carries one.
-    const hasAdvisor = !isBalanced && !(isLocal && opts.profile !== "local2")
+    // Every pinned profile except the balanced family carries an Advisor;
+    // the transport differs between the two local members.
+    const hasAdvisor = !isBalanced
     // Every profile has an Oracle, including both local ones: `local` consults
     // the endpoint its lead already uses (`consultTransport: "local"`) and
     // `local2` bills a Copilot consult. The egress policy is about Copilot
     // MODELS, not about consultants, so presence is not a per-family question.
     const hasOracle = true
-    // The cheapest family and `local2` grant `reviewer` a capped Advisor
-    // (at most 5 rounds per review), so "lead-only" is false on those
+    // The cheapest family and both local profiles grant `reviewer` a capped
+    // Advisor (at most 5 rounds per review), so "lead-only" is false on those
     // launches; the surfaces below say who else may consult instead.
     const advisorReviewerGranted = hasAdvisor && (isCheapest || isLocal)
     const profileLabel = isLocal
@@ -1059,17 +1080,15 @@ export function buildOperatingDefaultsDigest(
         : isCheap
           ? "(Grok 4.6 200K/medium, lead and Plan)"
           : "(Opus 5 1M/high, lead and Plan)"
-    // Only the two Advisor-carrying contracts describe the Advisor step. The
-    // base local contract has no advisor fields at the type level and balanced
-    // has no Advisor at all, so neither can be read here: `local` renders this
-    // descriptor nowhere, because `hasAdvisor` routes it down the Oracle-only
-    // ladder below.
+    // Every advisor-bearing contract describes the Advisor step. The local
+    // family's descriptor is transport-first below, so this one is only read on
+    // a Copilot transport; balanced has no Advisor at all.
     const advisorContract:
       | { advisorModel: string; advisorEffort: string }
       | undefined = isCheapest
       ? cheapestContractFor(opts.profile)
-      : opts.profile === "local2"
-        ? local2AdvisorContract()
+      : isLocal
+        ? localContractFor(opts.profile)
         : undefined
     const advisorScope = advisorReviewerGranted ? "lead and `reviewer`, capped" : "lead-only"
     // Same rule as the Oracle's: no identity and no tier, only the transport.
@@ -1092,8 +1111,9 @@ export function buildOperatingDefaultsDigest(
       : isBalanced
         ? `${profileLabel} launch profile. The lead owns planning, implementation, and verification by default: narrow scope first with \`code\` and \`web\` search to rule out hypotheses (cheapest, always first); delegate to \`Explore\` in parallel only when search is insufficient (read directly only files you will act on); delegate to \`General-Purpose\` FREELY for multi-step work combining investigation, tool workflows, and code changes; invoke \`reviewer\` ONLY when the change is genuinely behavior-changing, cross-boundary, or risk-sensitive (\`reviewer\` narrows scope with search first and may invoke \`Explore\` for targeted discovery); handle trivial and surgical edits directly. Send independent subagent calls in parallel within a single turn. Stop named teammates when finished.\n\n`
         : `${profileLabel} launch profile. The lead coordinates execution across specialized roles: delegate broad discovery to \`Explore\` in parallel and do not sweep the repo yourself (read directly only files you will act on); delegate to \`Plan\` in plan mode or when structuring complex multi-step sequencing (\`Plan\` is an advisory planning capability, not an approval gate, and writes handoff-ready steps for \`General-Purpose\`); delegate mixed multi-step execution and Plan handoffs to \`General-Purpose\` in a fresh context; delegate to \`reviewer\` after behavior-changing or risk-sensitive implementation to verify correctness before declaring done; handle trivial and surgical edits directly. Send independent subagent calls in parallel within a single turn. Stop named teammates when finished.\n\n`
-    // Balanced and `local` have no Advisor: the ladder is search → Explore →
-    // Oracle (second opinion on a framed question, never discovery).
+    // Balanced has no Advisor, so its ladder is search → Explore → Oracle
+    // (second opinion on a framed question, never discovery). Both local
+    // profiles carry one and take their own ladder below.
     // The cost vocabulary is gated the same way as the directive's: `local`
     // bills the operator's own endpoint, so neither "cheapest-first" nor
     // "lowest cost" is a claim this profile can make.

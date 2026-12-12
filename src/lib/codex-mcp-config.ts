@@ -253,10 +253,14 @@ interface BuildOpts {
   localExploreModel?: string
   localGeneralPurposeModel?: string
   localReviewerModel?: string
-  /** Whether this launch has a server-side Advisor (`local2` yes, `local`
-   *  no). Gates the reviewer's protege-advisor appendix, which names an
-   *  `advisor` tool: a prompt must never name a tool the session lacks. */
+  /** Whether this launch has a server-side Advisor. Both local members now do;
+   *  gates the reviewer's protege-advisor appendix, which names an `advisor`
+   *  tool: a prompt must never name a tool the session lacks. */
   advisorAvailable?: boolean
+  /** Whether that Advisor is served by the local endpoint rather than Copilot.
+   *  A transport fact, not a profile name: `local` and `cheaplocal` set it,
+   *  `local2` and the Copilot families do not. */
+  advisorLocalConsult?: boolean
   /** Max-profile role assignments. */
   maxProfile?: boolean
   maxExploreModel?: string
@@ -1016,8 +1020,9 @@ const REVIEWER_DESC_TAIL =
  *  `sol` is every Copilot-backed cheapest launch, which can observe the
  *  advisor's identity. `copilot-served` is `local2`: the lead is local but the
  *  Advisor still runs on Copilot, and it really is Sol, so the name is true
- *  and the strength comparison is not. `local-endpoint` is `cheaplocal`, whose
- *  consult leaves Copilot entirely, so the description names no model at all.
+ *  and the strength comparison is not. `local-endpoint` is a consult that leaves
+ *  Copilot entirely (`local` and `cheaplocal` today), so the description names
+ *  no model at all. The kinds are transport facts, not profile names.
  */
 export type ProtegeAdvisorKind = "sol" | "copilot-served" | "local-endpoint"
 
@@ -1045,10 +1050,9 @@ function pinnedReviewerDescription(
  *  identity (or the absence of one) through what it sees. One parameter rather
  *  than a model name plus a predicate, because the variants differ in both: a
  *  Copilot-served lead can be told the consultant is Sol and stronger
- *  cross-lab, a `local` launch bills an endpoint whose model the proxy knows
- *  nothing about so the only claim it can make is who serves it, and
- *  `cheaplocal` names no model at all. Same builder, so the behavioural
- *  contract cannot drift between them.
+ *  cross-lab, a Copilot-served local endpoint (`local2`) names no model either,
+ *  and a local consult (`local`, `cheaplocal`) names no model at all. Same
+ *  builder, so the behavioural contract cannot drift between them.
  *
  *  All framings describe the curated transport, not a full transcript: the
  *  reviewer's consult is rendered by the curated path (24K transcript budget,
@@ -1078,7 +1082,7 @@ const LOCAL_PROTEGE_ADVISOR_APPENDIX = buildProtegeAdvisorAppendix(
   "a Copilot-served model that sees the ask, the brief you write, and a bounded transcript",
 )
 
-const CHEAPLOCAL_PROTEGE_ADVISOR_APPENDIX = buildProtegeAdvisorAppendix(
+const LOCAL_CONSULT_PROTEGE_ADVISOR_APPENDIX = buildProtegeAdvisorAppendix(
   "a model on your local endpoint that sees the ask, the brief you write, and a bounded transcript",
   true,
 )
@@ -1089,7 +1093,7 @@ const CHEAPLOCAL_PROTEGE_ADVISOR_APPENDIX = buildProtegeAdvisorAppendix(
 const PROTEGE_APPENDICES: Record<ProtegeAdvisorKind, string> = {
   sol: PROTEGE_ADVISOR_APPENDIX,
   "copilot-served": LOCAL_PROTEGE_ADVISOR_APPENDIX,
-  "local-endpoint": CHEAPLOCAL_PROTEGE_ADVISOR_APPENDIX,
+  "local-endpoint": LOCAL_CONSULT_PROTEGE_ADVISOR_APPENDIX,
 }
 
 function pinnedReviewerPrompt(
@@ -1506,10 +1510,9 @@ function buildCheapestProfileAgentDefinitions(opts: BuildOpts): PeerAgentDefinit
  * Claude Code will not `[1m]`-upgrade a REAL catalog id, and a local tier id is
  * not a catalog id at all.
  *
- * The one prompt deviation from cheapest is the reviewer's optional protege
- * appendix, which names an `advisor` tool. It is emitted only when the launch
- * actually has an Advisor (`local2`): naming a tool that does not exist is the
- * failure mode the droppable-agent rule exists to prevent.
+ * Both local profiles carry the Advisor, so the reviewer's optional protege
+ * appendix is emitted on both and names only a transport — never a model
+ * identity — when that transport is the local endpoint.
  *
  * Unlike cheapest, this roster never includes `worker-browse`, even when browse
  * is enabled. `worker-browse` is a Pi worker and a worker answers on a Copilot
@@ -1524,6 +1527,9 @@ function buildLocalProfileAgentDefinitions(opts: BuildOpts): PeerAgentDefinition
   const reviewerModel = opts.localReviewerModel ?? LOCAL_PROFILE_NATIVE_MODELS.reviewer
   const semanticAvailable = opts.semanticSearchAvailable === true
   const protegeAdvisor = opts.advisorAvailable === true
+  const advisorKind = protegeAdvisor && opts.advisorLocalConsult === true
+    ? "local-endpoint"
+    : "copilot-served"
 
   const searchKey = opts.groupKeys.search ?? GROUP_META.search.preferredKey
   const searchMcpServers = opts.serverUrl
@@ -1558,10 +1564,10 @@ function buildLocalProfileAgentDefinitions(opts: BuildOpts): PeerAgentDefinition
       ...(searchMcpServers ? { mcpServers: searchMcpServers } : {}),
     },
     reviewer: {
-      description: pinnedReviewerDescription(false, false, true, protegeAdvisor ? "copilot-served" : undefined),
+      description: pinnedReviewerDescription(false, false, true, protegeAdvisor ? advisorKind : undefined),
       prompt: pinnedReviewerPrompt(semanticAvailable, {
         is200K: true,
-        advisorKind: protegeAdvisor ? "copilot-served" : undefined,
+        advisorKind: protegeAdvisor ? advisorKind : undefined,
         gatherSteer: true,
       }),
       model: reviewerModel,
@@ -2060,6 +2066,8 @@ interface WriteOpts {
   localReviewerModel?: string
   /** `advisorAvailable` mirror, from `BuildOpts`. */
   advisorAvailable?: boolean
+  /** `advisorLocalConsult` mirror, from `BuildOpts`. */
+  advisorLocalConsult?: boolean
   /** Whether local ColBERT semantic search or Bluebird semantic routing is
    *  available for this launch. */
   semanticSearchAvailable?: boolean
@@ -2646,6 +2654,7 @@ export async function writePeerMcpRuntimeFiles(
     localReviewerModel: opts.localReviewerModel,
     localProfile: opts.localProfile,
     advisorAvailable: opts.advisorAvailable,
+    advisorLocalConsult: opts.advisorLocalConsult,
     semanticSearchAvailable: opts.semanticSearchAvailable,
     bluebirdEnabled: opts.bluebirdEnabled,
     nativeRoster: opts.nativeRoster,

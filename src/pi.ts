@@ -992,6 +992,9 @@ export const pi = defineCommand({
             [...(descriptor.allowedGroups ?? [])].filter((g) => g !== "peers"),
           ),
       allowedPersonas: peersEnabled ? descriptor.personaAllowlist : new Set<string>(),
+      // The one front-end that runs the generated extension, and therefore the
+      // only one a consult's `context` arrives enriched on.
+      surface: "pi",
     })
 
     const extraArgs = collectPiPassthroughArgs(rawArgs, piArgs)

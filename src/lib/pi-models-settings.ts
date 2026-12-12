@@ -1,16 +1,21 @@
-import { FRESH_CONSULT_CONTRACT } from "./claude-md-injection"
+import {
+  FRESH_CONSULT_CONTRACT,
+  FRESH_LOCAL_CONSULT_CONTRACT,
+} from "./claude-md-injection"
 import { LOCAL_CONSULT_REDACTION_LINE } from "./local-consult-redaction"
 import { profileDescriptor } from "./launch-profile"
+import { LOCAL_CONSULT_MODELS } from "./local-consult-models"
 import { LOCAL_PROFILE_TIER_MODELS } from "./local-profile-contract"
+import { piConsultToolName } from "./pi-tool-name"
 import { LAUNCH_SECRET_HEADER } from "./messages-identity-preflight"
 import {
   balancedContractFor,
   cheapestContractFor,
+  consultIsCurated,
   consultIsLocalTransport,
   isBalancedFamily,
   isCheapestFamily,
   isLocalFamily,
-  local2AdvisorContract,
   localContractFor,
   type LocalProfileId,
 } from "./profile-family"
@@ -189,12 +194,18 @@ export const PI_SEARCH_ORDER_LEXICAL_LINE =
  * concurrently with no semaphore (`src/vendor/pi/agent/agent-loop.ts`,
  * `executeToolCallsParallel` -> `Promise.all`), and its own system prompt never
  * mentions batching, so a model that issues one call per turn pays a full
- * round trip per lookup. The second half is not a hedge: two edits of the same
- * file in one batch race, and a call whose arguments come from an earlier
- * result cannot be batched at all.
+ * round trip per lookup. The same economy exists one level down: Pi's `bash`
+ * takes a whole command STRING and spawns a shell with it
+ * (`dist/core/tools/bash.js`: `command: Type.String` -> `spawn(shell, [...,
+ * command])`), so several independent commands can ride one call. The
+ * `&&`/`;` split is not pedantry — `a && b` fails closed when `a` fails, `a; b`
+ * still runs `b`, and which one is correct depends on whether `b` assumes `a`
+ * succeeded. The tail is not a hedge either: two edits of the same file in one
+ * batch race, and a call whose arguments come from an earlier result cannot be
+ * batched at all.
  */
 export const PI_PARALLEL_TOOL_LINE =
-  "- Batch independent tool calls into one message: they run concurrently, so N reads, searches, or `ls` calls cost one round trip instead of N turns. Keep dependent calls and two edits of the same file in separate turns."
+  "- Batch independent tool calls into one message: they run concurrently, so N reads, searches, or `ls` calls cost one round trip instead of N turns. The same economy applies inside a shell: chain independent commands into one `bash` call (`a && b` when `b` needs `a` to have succeeded, `a; b` when both should run regardless) instead of paying a call each. Keep dependent calls and two edits of the same file in separate turns."
 
 /**
  * The bounded-call steer. `timeout` is the ONLY per-call bound Pi exposes, and
@@ -267,8 +278,8 @@ export function piLeadThinking(profileId: PiProfileId): string {
  * the model's only signal for what a group holds, so they have to be derived
  * from the same list the MCP handler enforces. A group described with personas
  * the launch filters out sends the model hunting for tools that answer
- * -32601. `local` is the one Pi profile with an empty list: it keeps the group
- * for the artifact review tools and nothing else.
+ * -32601. Every pinned profile registers a list; `local` names both local-
+ * transport consultants, and `local2` names its two Copilot-served ones.
  */
 export function piPersonaAllowlist(
   profileId: PiProfileId,
@@ -276,13 +287,15 @@ export function piPersonaAllowlist(
   return profileDescriptor(profileId).personaAllowlist
 }
 
-/** Whether the Copilot-served `oracle` MCP tool is callable on this profile. */
+/** Whether the `oracle` MCP tool is callable on this profile (Copilot-served
+ *  on most profiles, local-transport on `local`/`cheaplocal`). */
 export function piOracleToolReachable(profileId: PiProfileId): boolean {
   const allowlist = piPersonaAllowlist(profileId)
   return allowlist === undefined || allowlist.has("oracle")
 }
 
-/** Whether the Copilot-served `advisor` MCP tool is callable on this profile. */
+/** Whether the `advisor` MCP tool is callable on this profile (Copilot-served
+ *  on most profiles, local-transport on `local`/`cheaplocal`). */
 export function piAdvisorToolReachable(profileId: PiProfileId): boolean {
   const allowlist = piPersonaAllowlist(profileId)
   return allowlist === undefined || allowlist.has("advisor")
@@ -305,11 +318,12 @@ export function piOracleEnabled(_profileId: PiProfileId): boolean {
 /**
  * Which model answers the Oracle.
  *
- * The Oracle is the `mcp__gh-router-peers__oracle` MCP tool; this is the model
+ * The Oracle is the `mcp__gh_router_peers__oracle` MCP tool (see
+ * `./pi-tool-name` for why the spelling differs from the `mcp.json` key); this is the model
  * that tool dispatches, rendered into the mirror's `models.json` so the row has
  * a live id to resolve. Always a real id: a Copilot slug on every profile whose
- * consult is billed, and the local lead tier (`opus`) on `local`, whose consult
- * goes to the local endpoint like the rest of its turns. The transport is not
+ * consult is billed, and the opaque `oracle` id on `local`, whose consult goes
+ * to the local endpoint like the rest of its turns. The transport is not
  * this function's business — `piContractFor(profileId).consultTransport` is —
  * so a caller that needs to know where the consult runs must ask the contract.
  */
@@ -326,16 +340,16 @@ export function piOracleThinking(profileId: PiProfileId): string | undefined {
 }
 
 /**
- * Advisor row. Cheapest-family launches carry one; `balanced` is advisor-free
- * by design and `local` mirrors that (no Advisor). `local2` is the one local
- * profile with an Advisor, and it is Copilot-served (`gpt-6.2-sol`).
+ * Advisor row. Cheapest-family launches and both local profiles carry one;
+ * `balanced` is advisor-free by design. `local` and `cheaplocal` answer from
+ * the local endpoint under the opaque id it publishes; `local2` is
+ * Copilot-served (`gpt-6.2-sol`).
  *
- * `cheaplocal` never reaches this function: `pi.ts` refuses that launch
- * outright (`Pi's model settings bind one provider per profile`), so the
- * Advisor it serves over local egress has no Pi row. The contract call below
- * would answer for it if Pi ever supported the profile, which is the one thing
- * to revisit then — the transport branch, not this signature, is what would
- * need to change.
+ * `cheaplocal` never reaches this function through Pi's launcher: `pi.ts`
+ * refuses that launch outright (`Pi's model settings bind one provider per
+ * profile`), so its Advisor has no Pi row today. The contract call below would
+ * answer for it if Pi ever supported the profile — the transport branch, not
+ * this signature, is what would need to change then.
  */
 export function piAdvisorModel(
   profileId: PiProfileId,
@@ -344,8 +358,8 @@ export function piAdvisorModel(
     const contract = cheapestContractFor(profileId)
     return { model: contract.advisorModel, thinking: contract.advisorEffort }
   }
-  if (profileId === "local2") {
-    const contract = local2AdvisorContract()
+  if (isLocalFamily(profileId)) {
+    const contract = localContractFor(profileId)
     return { model: contract.advisorModel, thinking: contract.advisorEffort }
   }
   return undefined
@@ -629,9 +643,10 @@ export function piUsdCostFor(
  * tier Copilot would 400.
  *
  * LOCAL PROFILES speak `anthropic-messages` instead: the provider default
- * becomes Anthropic's wire format, the tier rows (`opus`/`sonnet`/`haiku`)
- * are the endpoint's own ids and stay on it, and every Copilot-served row
- * (the local2 advisor, which is the only Copilot row a local profile has) is
+ * becomes Anthropic's wire format, the five `local` rows (three tier ids plus
+ * the two consult ids) are the endpoint's own ids and stay on it, and every
+ * Copilot-served row (the local2 advisor, which is the only Copilot row a
+ * local profile has) is
  * pinned to `openai-responses`. That split is load-bearing: a Copilot row
  * left on the provider default would send a real Copilot model id to the
  * LOCAL server,
@@ -683,7 +698,10 @@ export function buildPiModelsJson(opts: {
   const providerBaseUrl = local ? origin : responsesBaseUrl
   const providerApi: PiModelApi =
     opts.api ?? (local ? "anthropic-messages" : "openai-responses")
-  const localTierIds = new Set<string>(Object.values(LOCAL_PROFILE_TIER_MODELS))
+  const localTierIds = new Set<string>([
+    ...Object.values(LOCAL_PROFILE_TIER_MODELS),
+    ...Object.values(LOCAL_CONSULT_MODELS),
+  ])
   const sessionId = opts.sessionId?.trim()
   const launchSecret = opts.launchSecret?.trim()
   const localHeaders =
@@ -723,7 +741,7 @@ export function buildPiModelsJson(opts: {
             input: entry?.vision === false ? ["text"] : ["text", "image"],
             // Local rows carry the Pi-only 272K window. `piContextWindowFor`
             // reads the Copilot cheap-tier table, which knows nothing about
-            // the local endpoint (its three ids are not in it) and would fall
+            // the local endpoint (its five ids are not in it) and would fall
             // back to 200K — the window this change exists to raise. A local2
             // Copilot row (its Sol consultant) is NOT `isLocalTier`, so it
             // keeps the tier table's number.
@@ -1602,7 +1620,7 @@ function roleDescription(
   // `advisor` aliases are gone — so a description points at the tool and names
   // no roster target behind it.
   const consultNote = piOracleToolReachable(profileId)
-    ? " May call mcp__gh-router-peers__oracle when a decision feels risky."
+    ? ` May call ${piConsultToolName("oracle")} when a decision feels risky.`
     : ""
   if (role.name === "Explore") {
     return "Fast read-only recon: locate code, answer evidence questions, return compressed context."
@@ -1623,7 +1641,7 @@ function roleDescription(
   // follows it. The same reasoning covers a profile whose allow-list withheld
   // the tool, so that case says nothing about a consult at all.
   return piAdvisorToolReachable(profileId)
-    ? "Code review and assessment, including reproducing and root-causing a failure. May call mcp__gh-router-peers__advisor on uncertainty it cannot settle by evidence."
+    ? `Code review and assessment, including reproducing and root-causing a failure. May call ${piConsultToolName("advisor")} on uncertainty it cannot settle by evidence.`
     : "Code review and assessment, including reproducing and root-causing a failure."
 }
 
@@ -1795,9 +1813,15 @@ export function buildPiAgentFiles(
       : []
     // `timeout` is a `bash`/`powershell` parameter. Only roles that hold a shell
     // get it: the reviewer does not (`tools:` omits bash), so an instruction to
-    // pass one would be a dead pointer in its own prompt.
+    // pass one would be a dead pointer in its own prompt. The chaining half
+    // rides the same gate for the same reason — a role without a shell cannot
+    // chain commands, and the reviewer's own batching line already stops at
+    // searches and reads.
     const boundsSteer = gatheringSteer
-      ? ["Pass `bash` a `timeout` (seconds) for anything that can hang: there is no default."]
+      ? [
+          "Pass `bash` a `timeout` (seconds) for anything that can hang: there is no default.",
+          "Chain independent commands into one `bash` call (`a && b` when `b` needs `a` to have succeeded, `a; b` when both should run regardless) rather than paying a call each.",
+        ]
       : []
     if (role.name === "Explore") {
       lines.push(
@@ -1826,9 +1850,19 @@ export function buildPiAgentFiles(
       );
       if (advisorTool) {
         lines.push(
-          "For a single consult call `mcp__gh-router-peers__advisor` (load it with",
+          `For a single consult call \`${piConsultToolName("advisor")}\` (load it with`,
           "`tool_search` if it is not in the tool list yet); it is the one-shot",
-          "consult and sees only the brief you write. There is no advisor subagent to",
+          // What the consultant reads, stated the way it actually arrives. On a
+          // curated profile the extension appends a bounded transcript, so
+          // "sees only the brief you write" would under-write the one brief the
+          // reviewer is best placed to write.
+          ...(consultIsCurated(profileId)
+            ? [
+                "consult that receives a bounded transcript of your session appended to",
+                "your `context` automatically — write the brief that transcript cannot.",
+              ]
+            : ["consult and sees only the brief you write."]),
+          "There is no advisor subagent to",
           "launch: the tool is the only surface, so do not go looking for one.",
           "You own the verdict; the advisor is counsel, never authority: it never",
           "approves, vetoes, or decides for you.",
@@ -2056,9 +2090,9 @@ export function buildPiAppendSystem(
     // the roster cannot launch.
     if (oracle) {
       lines.push(
-        `- Call mcp__gh-router-peers__oracle for a single second opinion when the decision itself feels risky.`,
+        `- Call ${piConsultToolName("oracle")} for a single second opinion when the decision itself feels risky.`,
         advisorTool
-          ? `- Call mcp__gh-router-peers__advisor for a single final-plan review (advisory) before presenting it.`
+          ? `- Call ${piConsultToolName("advisor")} for a single final-plan review (advisory) before presenting it.`
           : `- There is no advisor in this mode: oracle is the only consultant.`,
         `- Verify, don't vote: consultant verdicts never substitute for running the tests.`,
       )
@@ -2088,14 +2122,18 @@ export function buildPiAppendSystem(
     // exist. The full contract rides the digest instead; it is the FRESH
     // variant of the same text the Claude directive uses, which is the
     // property that actually matters: the consult policy cannot drift
-    // between the two front-ends. The transport is all that differs: a Pi
-    // consult is always a cold-start MCP call that reads only the brief the
-    // lead writes, while the Claude path forwards a curated transcript view.
+    // between the two front-ends. Both front-ends now hand the consultant a
+    // curated view of the session — Claude natively, Pi through the generated
+    // extension's `tool_call` seam — so the FRESH variant describes that
+    // instead of a cold-start that reads only the written brief.
     if (advisorTool) {
       lines.push(
         "",
-        "- mcp__gh-router-peers__advisor / mcp__gh-router-peers__oracle are the only consult surfaces; there are no advisor or oracle subagents.",
-        FRESH_CONSULT_CONTRACT.trimEnd(),
+        `- ${piConsultToolName("advisor")} / ${piConsultToolName("oracle")} are the only consult surfaces; there are no advisor or oracle subagents.`,
+        (consultIsLocalTransport(profileId)
+          ? FRESH_LOCAL_CONSULT_CONTRACT
+          : FRESH_CONSULT_CONTRACT
+        ).trimEnd(),
       );
     }
   }

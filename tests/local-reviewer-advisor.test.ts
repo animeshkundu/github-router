@@ -7,10 +7,11 @@
 //   - the REVIEWER gets the capped protege version (at most 5 rounds, mentor
 //     posture), which is what the emitted reviewer `.md` promises.
 //
-// Every other local subagent is stripped, and `local` (no `2`) grants nothing
-// at all. Both directions are easy to regress silently: a widened grant hands
-// a weaker reviewer a tool it was never meant to hold, and a narrowed one
-// leaves the reviewer `.md` naming a tool that is not in its request.
+// Every other local subagent is stripped. `local` (no `2`) carries the same
+// two grants, but they leave for the local endpoint instead of Copilot. Both
+// directions are easy to regress silently: a widened grant hands a weaker
+// reviewer a tool it was never meant to hold, and a narrowed one leaves the
+// reviewer `.md` naming a tool that is not in its request.
 //
 // The same tests pin the second half of the gate: a local endpoint is never
 // assumed to understand Anthropic's native `advisor_*` server-tool type, so
@@ -165,7 +166,7 @@ afterEach(() => {
   configureLocalEgress({})
 })
 
-describe("local2 reviewer protege grant", () => {
+describe("local family reviewer protege grant", () => {
   test("reviewer subagent receives the capped protege advisor tool", async () => {
     register("local2")
     const captured = captureFetch()
@@ -214,6 +215,29 @@ describe("local2 reviewer protege grant", () => {
     expect(advisorToolOf(captured[0]!)?.description).toBe(
       LOCAL_REVIEWER_ADVISOR_TOOL_INSTRUCTIONS,
     )
+  })
+
+  test("local grants the same two roles through the local transport", async () => {
+    register("local")
+    for (const agentId of [undefined, "reviewer"]) {
+      const captured = captureFetch()
+      const response = await server.request(
+        "/v1/messages",
+        requestOptions(readToolBody("opus"), {
+          agentId,
+          beta: ADVISOR_BETA,
+        }),
+      )
+      expect(response.status).toBe(200)
+      await response.text()
+      expect(captured).toHaveLength(1)
+      expect(captured[0]!.url).toBe(`${LOCAL_BASE}/messages`)
+      expect(captured[0]!.body.model).toBe("opus")
+      const advisor = advisorToolOf(captured[0]!)
+      expect(advisor).toBeDefined()
+      expect(advisor?.description).toContain("local model")
+      expect(advisor?.description).not.toContain("Copilot-served")
+    }
   })
 
   test("the lead keeps the full curated advisor, not the protege variant", async () => {
@@ -266,8 +290,8 @@ describe("local2 reviewer protege grant", () => {
     expect(JSON.stringify(captured[0]!.body)).not.toContain("at most 5 advisor rounds")
   })
 
-  test("a local2 lead without the advisor beta is stripped too", async () => {
-    register("local2")
+  test("a local lead without the advisor beta is stripped too", async () => {
+    register("local")
     const captured = captureFetch()
 
     // Without the beta the advisor behaviour is off, so this is the local
@@ -290,37 +314,17 @@ describe("local2 reviewer protege grant", () => {
   })
 })
 
-describe("local (no Advisor) grants nothing", () => {
-  test("a reviewer subagent on local never receives the protege tool", async () => {
+describe("ungranted local subagents still receive nothing", () => {
+
+  test("a native local subagent asking for the advisor is still stripped", async () => {
     register("local")
     const captured = captureFetch()
 
+    // The full tool is granted to the lead and reviewer only; a native
+    // subagent's own request stays stripped.
     const response = await server.request(
       "/v1/messages",
-      requestOptions(
-        readToolBody("opus", [
-          { type: "advisor_20260301", name: "advisor", model: "gpt-6.2-sol" },
-        ]),
-        { agentId: "reviewer", beta: ADVISOR_BETA },
-      ),
-    )
-    expect(response.status).toBe(200)
-    await response.text()
-
-    expect(captured).toHaveLength(1)
-    expect(captured[0]!.url).toBe(`${LOCAL_BASE}/messages`)
-    expect(advisorToolOf(captured[0]!)).toBeUndefined()
-    expect(JSON.stringify(captured[0]!.body)).not.toContain("advisor_20260301")
-    expect(JSON.stringify(captured[0]!.body)).not.toContain("at most 5 advisor rounds")
-  })
-
-  test("a local lead asking for the advisor is still stripped", async () => {
-    register("local")
-    const captured = captureFetch()
-
-    const response = await server.request(
-      "/v1/messages",
-      requestOptions(readToolBody("opus"), { beta: ADVISOR_BETA }),
+      requestOptions(readToolBody("opus"), { agentId: "Explore", beta: ADVISOR_BETA }),
     )
     expect(response.status).toBe(200)
     await response.text()

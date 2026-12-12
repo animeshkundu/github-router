@@ -48,7 +48,13 @@ import { FAST_PROFILE_ADVISOR_MODEL } from "~/lib/fast-profile-contract"
 import { CHEAP_PROFILE_ADVISOR_CLIENT_MODEL } from "~/lib/cheap-profile-contract"
 import { CHEAPEST_PROFILE_ADVISOR_CLIENT_MODEL } from "~/lib/cheapest-profile-contract"
 import { effectiveLocalProfile } from "~/lib/copilot-model-policy"
-import { cheapestContractFor, isBalancedFamily, isCheapestFamily, local2AdvisorContract } from "~/lib/profile-family"
+import {
+  cheapestContractFor,
+  isBalancedFamily,
+  isCheapestFamily,
+  isLocalFamily,
+  localContractFor,
+} from "~/lib/profile-family"
 import { localBaseUrl, localSessionId } from "~/lib/local-egress"
 import {
   MAX_PROFILE_ADVISOR_INSTRUCTIONS,
@@ -69,8 +75,8 @@ import {
   ADVISOR_REVIEWER_MAX_TURNS,
   CHEAPEST_ADVISOR_TOOL_INSTRUCTIONS,
   CHEAPEST_REVIEWER_ADVISOR_TOOL_INSTRUCTIONS,
-  CHEAPLOCAL_ADVISOR_TOOL_INSTRUCTIONS,
-  CHEAPLOCAL_REVIEWER_ADVISOR_TOOL_INSTRUCTIONS,
+  LOCAL_CONSULT_ADVISOR_TOOL_INSTRUCTIONS,
+  LOCAL_CONSULT_REVIEWER_ADVISOR_TOOL_INSTRUCTIONS,
   FAST_ADVISOR_TOOL_INSTRUCTIONS,
   LOCAL_ADVISOR_TOOL_INSTRUCTIONS,
   LOCAL_REVIEWER_ADVISOR_TOOL_INSTRUCTIONS,
@@ -524,14 +530,13 @@ export async function handleCompletion(c: Context) {
     identity.launch?.profileId === "cheap" || identity.launch?.profileId === "cheap1m"
   const cheapestProfileRequest = isCheapestFamily(identity.launch?.profileId)
   const balancedProfileRequest = isBalancedFamily(identity.launch?.profileId)
-  // `local2` is `local` plus exactly the curated Advisor `cheapest2` runs, so
-  // the cheapest Advisor machinery below serves it too. The contract is
-  // resolved through `local2AdvisorContract`, never `cheapestContractFor`:
-  // the latter returns the BASE cheapest contract for any id that is not
-  // `cheapest2` and would silently downgrade local2's Advisor to gpt-5.6-sol.
-  const localAdvisorRequest = identity.launch?.profileId === "local2"
+  // Both local profiles carry the curated Advisor. The contract is resolved
+  // through `localContractFor`, never `cheapestContractFor`: the latter returns
+  // the BASE cheapest contract for a local id and would silently rename the
+  // consultant to a Copilot slug (or downgrade `local2` to gpt-5.6-sol).
+  const localAdvisorRequest = isLocalFamily(identity.launch?.profileId)
   const curatedAdvisorContract = localAdvisorRequest
-    ? local2AdvisorContract()
+    ? localContractFor(identity.launch?.profileId)
     : cheapestProfileRequest
       ? cheapestContractFor(identity.launch?.profileId)
       : undefined
@@ -565,15 +570,14 @@ export async function handleCompletion(c: Context) {
   const maxLeadAdvisor = maxProfileRequest && !maxSubagentRequest
   const cheapLeadAdvisor = cheapProfileRequest && !cheapSubagentRequest
   const cheapestLeadAdvisor = cheapestProfileRequest && !cheapestSubagentRequest
-  // `local2` takes the curated Advisor on its LEAD, exactly as `cheapest2`
-  // does on its own lead. `local` gets no Advisor at all.
+  // Both local profiles take the curated Advisor on their LEAD, exactly as
+  // `cheapest2` does on its own; only the transport differs.
   const localLeadAdvisor = localAdvisorRequest && !subagentRequest
-  // The curated Advisor surface: the cheapest family plus `local2`, which is
-  // cheapest2's Advisor on a local lead. Both share the fixed-model, bare
-  // client pin, 200K transcript cap and small-digest prompt below.
+  // The curated Advisor surface: the cheapest family plus both local profiles.
+  // All share the fixed pin, 200K transcript cap and small-digest prompt below.
   const curatedLeadAdvisor = cheapestLeadAdvisor || localLeadAdvisor
-  // Reviewer protege grant: the cheapest family's Luna/max reviewer and the
-  // local2 reviewer may consult the curated Advisor (capped, non-binding).
+  // Reviewer protege grant: the cheapest family's Luna/max reviewer and both
+  // local reviewers may consult the curated Advisor (capped, non-binding).
   // Every other subagent stays excluded.
   //
   // Cheapest is detected by agent id (classic Task spawns) OR request model
@@ -595,8 +599,8 @@ export async function handleCompletion(c: Context) {
   // even when the client sends the advisor beta (enforced by the
   // `balancedProfileRequest ? false` branch in `advisorBehaviorEnabled`).
   // `!localProfileRequest` keeps local traffic out of the GENERIC advisor gate:
-  // a local profile must never reach the advisor through a fallback it never
-  // asked for — `local` has none, and `local2`'s is lead-or-reviewer only.
+  // it must reach the curated Advisor only through the explicit lead-or-
+  // reviewer grants below, never through a fallback.
   const advisorEnabled = advisorRequested && !localProfileRequest && !fastSubagentRequest && !maxSubagentRequest && !cheapSubagentRequest && (!cheapestSubagentRequest || cheapestReviewerAdvisor) && !balancedSubagentRequest
   const fastAdvisorEnabled = fastLeadAdvisor && advisorRequested && hasNonEmptyTools(rawBody)
   const maxAdvisorEnabled = maxLeadAdvisor && advisorRequested && hasNonEmptyTools(rawBody)
@@ -721,21 +725,22 @@ export async function handleCompletion(c: Context) {
     )
 
     if (mismatch) {
-      // Name the profile the launch actually is. `local2` shares this
-      // machinery but its lead runs on the operator's own server, and
-      // `cheaplocal` shares it while its Advisor does, so telling either to
-      // restore "the fixed cheapest profile" would point at the wrong model
-      // entirely.
-      const curatedLabel = localAdvisorRequest
-        ? "Local Advisor"
-        : curatedLocalConsult
-          ? "Cheap local Advisor"
+      // Name the profile the launch actually is. Transport comes first:
+      // `local` and `cheaplocal` both answer from the local endpoint, but only
+      // `local` runs its lead there too; `local2` is the billed Copilot cousin.
+      // Telling any of them to restore "the fixed cheapest profile" would
+      // point at the wrong model entirely.
+      const curatedLabel = curatedLocalConsult
+        ? localAdvisorRequest
+          ? "Local Advisor"
+          : "Cheap local Advisor"
+        : localAdvisorRequest
+          ? "Local Advisor"
           : "Cheapest Advisor"
-      const curatedAlias = localAdvisorRequest
-        ? "local2"
-        : curatedLocalConsult
-          ? "cheaplocal"
-          : "cheapest"
+      const curatedAlias = identity.launch?.profileId
+        ?? (curatedLocalConsult
+          ? localAdvisorRequest ? "local" : "cheaplocal"
+          : "cheapest")
       return c.json(
         {
           type: "error",
@@ -837,7 +842,7 @@ export async function handleCompletion(c: Context) {
   // exception (protege grant): every other cheapest and local subagent is
   // stripped.
   //
-  // The local arm also covers `local2` LEADS whose request carries no advisor
+  // The local arm also covers a local LEAD whose request carries no advisor
   // beta: `injectAdvisorTool` (which itself strips native typed tools) only
   // runs when `advisorBehaviorEnabled`, and the local server is never assumed
   // to understand an Anthropic server-tool type it cannot be asked about.
@@ -878,22 +883,19 @@ export async function handleCompletion(c: Context) {
     // when to call it. Tool name uses double-underscore prefix to
     // avoid collision with any user MCP server's `advisor`.
     //
-    // `local2` shares the cheapest2 machinery but not its framing: the local
-    // lead is an unknown model on an unknown endpoint, so calling the
-    // Copilot-served Advisor "stronger" would be a claim the profile cannot
-    // make. Same behavioural contract, different framing sentence.
-    // `cheaplocal` shares the cheapest machinery, the curated digest and the
-    // protege grant, but its consultant is served elsewhere, so the framing
-    // names the transport rather than a Copilot model.
-    const curatedAdvisorInstructions = localAdvisorRequest
+    // The framing follows the TRANSPORT first: a local-endpoint consult names
+    // neither a Copilot model nor a strength comparison, whether the lead is
+    // `local` or `cheaplocal`. `local2` carries the same curated machinery on a
+    // billed Copilot consult, so it keeps the "Copilot-served" wording.
+    const curatedAdvisorInstructions = curatedLocalConsult
       ? {
-          lead: LOCAL_ADVISOR_TOOL_INSTRUCTIONS,
-          reviewer: LOCAL_REVIEWER_ADVISOR_TOOL_INSTRUCTIONS,
+          lead: LOCAL_CONSULT_ADVISOR_TOOL_INSTRUCTIONS,
+          reviewer: LOCAL_CONSULT_REVIEWER_ADVISOR_TOOL_INSTRUCTIONS,
         }
-      : curatedLocalConsult
+      : localAdvisorRequest
         ? {
-            lead: CHEAPLOCAL_ADVISOR_TOOL_INSTRUCTIONS,
-            reviewer: CHEAPLOCAL_REVIEWER_ADVISOR_TOOL_INSTRUCTIONS,
+            lead: LOCAL_ADVISOR_TOOL_INSTRUCTIONS,
+            reviewer: LOCAL_REVIEWER_ADVISOR_TOOL_INSTRUCTIONS,
           }
         : {
             lead: CHEAPEST_ADVISOR_TOOL_INSTRUCTIONS,

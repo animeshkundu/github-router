@@ -50,101 +50,72 @@ const REQUIRED_MARKERS: ReadonlyArray<{ needles: Array<string>; why: string }> =
 ]
 
 /**
- * Minified identifiers change between client builds even when the parser's
- * behavior does not. Keep each known contract as a coherent pair: one marker
- * proves the 100K/1M bounds, the other proves how a parsed value resolves
- * against them. Through 2.1.311 that was the `parseInt` call site plus its
- * `Math.max` floor; from 2.1.312 it is the suffix parser plus the bound-clamp,
- * whose identifiers roll between builds while the clamp itself does not. From
- * 2.1.318 the clamp lives inside the parse helper, so its group also pins the
- * `Math.min(modelWindow, parsed)` resolve site.
+ * HOW A CONTRACT GROUP IS SPELLED, AND WHY. 2.1.322 is the build that forced the
+ * rule this file now follows, and the previous groups are the counter-example.
+ *
+ * Every group before 2.1.322 pinned MINIFIED IDENTIFIERS as part of the needle —
+ * `EFe=1e5,vYe=1e6`, `uO=1e5,UF=1e6`, `case"below_minimum":return uO`. Those
+ * names belong to the bundler, not to the contract, so each release rolled them
+ * and the group went red while the behaviour was untouched. Two things were
+ * wrong with that pair:
+ *
+ * 1. It asserted something we do not depend on. `deriveAutoCompactWindowTokens`
+ *    needs the FLOOR (100,000), the CAP (1,000,000), the `k`/`m` suffix parser,
+ *    and a resolve site that returns the bound rather than dropping the value.
+ *    None of that requires the parser's internal binding to be called `uO`.
+ * 2. It broke in the direction that hides a real regression. A group made of
+ *    copied minified text cannot distinguish "the bundler renamed a variable"
+ *    from "the client moved the floor", so the only maintenance it allows is
+ *    pasting the next build's identifiers — which resets the canary without ever
+ *    re-checking the fact it exists to protect.
+ *
+ * So a group is now a conjunction of STRING LITERALS, NUMERIC LITERALS, regex
+ * literals and statement SHAPE, and no bundler-owned identifier appears
+ * anywhere in it — not even inside a copied snippet. Every needle below is a
+ * byte sequence that survives renaming:
+ *
+ * - `,h=s==="m"?1e6:s==="k"?1000:void 0,` is the suffix parser: the string
+ *   literals are the whole mechanism.
+ * - `case"below_minimum":return` / `case"above_maximum":return` are the switch
+ *   arms that resolve an out-of-range value to the BOUND; the returned
+ *   identifier is whatever the bundler calls it, so the needle stops at `return`.
+ * - `between 100k and 1M` is the CLI's own wording for the range, and
+ *   `, such as 200k or 200000, or unset it.` is the `[autocompact]` warning's.
+ *   Both are user-facing prose.
+ * - `!==void 0)return{window:Math.min(` + `,source:"env"}` is the resolve site:
+ *   an in-range env value is clamped against the model window and labelled
+ *   `env`, which is exactly the `min(locallyRecognizedModelWindow, launch)`
+ *   behaviour a decimal integer from `deriveAutoCompactWindowTokens` relies on.
+ *
+ * The pairing still matters within a group — a parser without a consumer proves
+ * nothing — which is why each entry here is a conjunction. There is exactly one
+ * group, because a weaker fallback would be satisfied by the parser and the
+ * arms alone and would happily pass a release that moved the range.
+ *
+ * 2.1.322 moved the clamp INTO the parse helper and renamed everything, and the
+ * behaviour is unchanged: floor 1e5, cap 1e6, the suffix parser, both
+ * resolve-to-the-bound arms, and the `Math.min` resolve labelled `env`.
  */
 const AUTO_COMPACT_CONTRACTS: ReadonlyArray<ReadonlyArray<string>> = [
-  [
-    "EFe=1e5,vYe=1e6",
-    "Ore(\"CLAUDE_CODE_AUTO_COMPACT_WINDOW\",process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW,EFe,vYe);if(U.status!==\"invalid\"){let fe=Math.max(EFe,U.effective)",
-  ],
-  [
-    "hPe=1e5,dze=1e6",
-    "Bne(\"CLAUDE_CODE_AUTO_COMPACT_WINDOW\",process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW,hPe,dze);if(N.status!==\"invalid\"){let F=Math.max(hPe,N.effective)",
-  ],
-  [
-    "ike=1e5,JNe=1e6",
-    "cee(\"CLAUDE_CODE_AUTO_COMPACT_WINDOW\",process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW,ike,JNe);if(A.status!==\"invalid\"){let x=Math.max(ike,A.effective)",
-  ],
-  [
-    "QTe=1e5,ZUe=1e6",
-    "Uee(\"CLAUDE_CODE_AUTO_COMPACT_WINDOW\",process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW,QTe,ZUe);if(N.status!==\"invalid\"){let F=Math.max(QTe,N.effective)",
-  ],
-  [
-    "JCe=1e5,ABe=1e6",
-    "vte(\"CLAUDE_CODE_AUTO_COMPACT_WINDOW\",process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW,JCe,ABe);if(N.status!==\"invalid\"){let F=Math.max(JCe,N.effective)",
-  ],
-  [
-    "JCe=1e5,kBe=1e6",
-    "kte(\"CLAUDE_CODE_AUTO_COMPACT_WINDOW\",process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW,JCe,kBe);if(N.status!==\"invalid\"){let F=Math.max(JCe,N.effective)",
-  ],
-  [
-    "NVe=1e5,_ot=1e6",
-    "kPe(\"CLAUDE_CODE_AUTO_COMPACT_WINDOW\",process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW,NVe,_ot);if(j.status!==\"invalid\"){let he=Math.max(NVe,j.effective)",
-  ],
-  // 2.1.301: the pair moved into the auto-compact settings module and the
-  // parser call site was restructured to an early `if (process.env...)`
-  // guard. The bounds are unchanged (floor 1e5, cap 1e6) and the floor is
-  // still applied with Math.max, which is the property we depend on.
-  [
-    "GO=1e5,Q$=1e6",
-    'oje("CLAUDE_CODE_AUTO_COMPACT_WINDOW",process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW,GO,Q$);if(y.status!=="invalid"){let S=Math.max(GO,y.effective)',
-  ],
-  // 2.1.302: identifiers rolled once more, shape untouched. Still the same
-  // pair of facts - the 1e5/1e6 bounds and the `Math.max` floor applied to
-  // the parsed value before it is handed back as the env-sourced window.
-  [
-    "oI=1e5,dU=1e6",
-    'Kje("CLAUDE_CODE_AUTO_COMPACT_WINDOW",process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW,oI,dU);if(y.status!=="invalid"){let S=Math.max(oI,y.effective)',
-  ],
-  // 2.1.312 REPLACED the parser rather than rolling its identifiers. The env
-  // value is no longer read inline with `parseInt` and clamped by `Math.max`:
-  // `rke(e,{bareThousands:false})` now accepts a `k`/`m` suffix (so "1m" is
-  // 1,000,000, not 1), and `B9t` clamps an out-of-range value to the same
-  // bounds by returning `rx` below the floor and `fN` above the cap. The two
-  // facts we depend on are unchanged and are what this group pins: the suffix
-  // parser exists, and below/above the range resolves to the bound instead of
-  // being dropped. Our own emitted value stays a decimal integer, which is
-  // `in_range` on both the old and the new parser.
+  // The canonical group. Every fact `deriveAutoCompactWindowTokens` relies on,
+  // in renaming-stable spelling only: the suffix parser, both
+  // resolve-to-the-bound arms, the `Math.min(modelWindow, parsed)` + `env`
+  // resolve site, and the two user-facing strings that state the 100k/1M range
+  // (the ONLY place those two numbers appear without a bundler-owned name).
   [
     ',h=s==="m"?1e6:s==="k"?1000:void 0,',
-    'case"below_minimum":return rx;case"above_maximum":return fN',
+    'case"below_minimum":return',
+    'case"above_maximum":return',
+    '!==void 0)return{window:Math.min(',
+    ',source:"env"}',
+    "between 100k and 1M",
+    ", such as 200k or 200000, or unset it.",
   ],
-  // 2.1.314 kept the suffix parser byte-identical and rolled only the two
-  // bound identifiers the clamp returns (rx/fN became xx/VN, still 1e5/1e6).
-  [
-    ',h=s==="m"?1e6:s==="k"?1000:void 0,',
-    'case"below_minimum":return xx;case"above_maximum":return VN',
-  ],
-  // 2.1.316 rolled the two bound identifiers once more (xx/VN became Kx/dL,
-  // still bound to 1e5/1e6 by `Kx=1e5,dL=1e6`). The suffix parser and the
-  // resolve-to-the-bound behavior are byte-identical to 2.1.312/2.1.314.
-  [
-    ',h=s==="m"?1e6:s==="k"?1000:void 0,',
-    "Kx=1e5,dL=1e6",
-    'case"below_minimum":return Kx;case"above_maximum":return dL',
-  ],
-  // 2.1.318 restructured the env path rather than only rolling identifiers:
-  // the clamp moved INTO the parse helper (`Ctn`), which now returns the
-  // in-range value, the bound it fell below/above, or `undefined` for an
-  // unset/invalid value. The resolve site then applies
-  // `Math.min(modelWindow, parsed)` and labels the source `env`, which is
-  // exactly the documented `min(locallyRecognizedModelWindow, launchValue)`
-  // behaviour our emitted decimal integer relies on - so no proxy change is
-  // needed, and the group pins all four facts: the suffix parser, the bounds,
-  // the resolve-to-the-bound behavior, and the min-against-the-model window.
-  [
-    ',h=s==="m"?1e6:s==="k"?1000:void 0,',
-    "uO=1e5,UF=1e6",
-    'case"below_minimum":return uO;case"above_maximum":return UF',
-    'Ctn(i.CLAUDE_CODE_AUTO_COMPACT_WINDOW);if(h!==void 0)return{window:Math.min(s,h),configured:h,source:"env"}',
-  ],
+  // NO weaker fallback group. A second group that dropped the two range
+  // strings would be satisfied by the parser and the arms alone, so a release
+  // that moved the floor to 50k would pass the canary through it while leaving
+  // our clamp outside the client's own range. A canary that is red for a reason
+  // someone must read beats one that is green for a reason nobody checked.
 ]
 
 describe("client overflow-contract canary", () => {
@@ -217,8 +188,8 @@ describe("contract-group matching semantics", () => {
     // which is exactly when nobody is looking.
     const dir = mkdtempSync(path.join(os.tmpdir(), "gh-router-canary-"))
     const file = path.join(dir, "synthetic-bundle")
-    const constants = "EFe=1e5,vYe=1e6"
-    const callSite = "Math.max(EFe,U.effective)"
+    const constants = ',h=s==="m"?1e6:s==="k"?1000:void 0,'
+    const callSite = 'case"below_minimum":return' 
     try {
       writeFileSync(file, `${constants} and nothing else`)
       // Half a group is not a group. The constants alone are exactly the
@@ -231,12 +202,66 @@ describe("contract-group matching semantics", () => {
 
       // Across groups the relation is OR: a developer on an older build must
       // keep passing on that build's group.
-      const groups = [[constants, callSite], ["GO=1e5,Q$=1e6"]]
+      const groups = [[constants, callSite], ["between 100k and 1M"]]
       expect(await anyContractGroupMatches(file, groups)).toBe(true)
       writeFileSync(file, `${constants} and nothing else`)
       expect(await anyContractGroupMatches(file, groups)).toBe(false)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  test("the canonical group survives renaming and still fails on a behaviour change", async () => {
+    // The property the 2.1.322 rewrite bought, asserted against the group that
+    // matters. Every text below is what a new client build looks like:
+    // bundler-owned identifiers differ in all of them, so an identifier-bearing
+    // needle would be red on all of them regardless of behaviour.
+    const group = AUTO_COMPACT_CONTRACTS[0]!
+    const dir = mkdtempSync(path.join(os.tmpdir(), "gh-router-canary-"))
+    const file = path.join(dir, "synthetic-bundle")
+    try {
+      // Rolled identifiers, untouched behaviour.
+      const intact =
+        'function Ky(e,{bare:n}){let r=e.trim(),s=r.slice(-1).toLowerCase(),'
+          + 'h=s==="m"?1e6:s==="k"?1000:void 0,b=h===void 0?mp(r):parseFloat(r)*h;'
+          + 'if(b<Wp)return{kind:"below_minimum"}}'
+          + 'function Zz(e){switch(e.kind){case"in_range":return e.tokens;'
+          + 'case"below_minimum":return Wp;case"above_maximum":return Jj;'
+          + 'case"unusable":return}}'
+          + 'function Vu(e,n,r){let h=spn(i.CLAUDE_CODE_AUTO_COMPACT_WINDOW);'
+          + 'if(h!==void 0)return{window:Math.min(s,h),configured:h,source:"env"}}'
+          + 'addOption("--autocompact <auto|tokens>",'
+          + '"Auto-compact window size (auto, or 100k\\u20131M tokens)",'
+          + '()=>{throw new F("It must be auto, or between 100k and 1M (e.g. 500k, 200000, or 200 as shorthand)")})'
+          + 'let w=`Set it to a size from ${h} to ${y}, such as 200k or 200000, or unset it.`'
+      writeFileSync(file, intact)
+      expect(await bundleContainsAll(file, group)).toBe(true)
+
+      // 1. The suffix parser is gone: `1m` no longer resolves to 1,000,000.
+      //    This is exactly the drift the canary exists for, because
+      //    `deriveAutoCompactWindowTokens` only emits a plain decimal integer.
+      writeFileSync(file, intact.replace(',h=s==="m"?1e6:s==="k"?1000:void 0,', ","))
+      expect(await bundleContainsAll(file, group)).toBe(false)
+
+      // 2. The range moved to 50k while every arm, literal and resolve site is
+      //    intact. The floor and cap live in identifiers this canary refuses to
+      //    pin, so the user-facing strings are what carry them — without this
+      //    assertion our clamp could end up outside the client's own range.
+      writeFileSync(
+        file,
+        intact
+          .replace("between 100k and 1M", "between 50k and 1M")
+          .replace("such as 200k or 200000", "such as 50k or 50000"),
+      )
+      expect(await bundleContainsAll(file, group)).toBe(false)
+
+      // 3. The clamp stopped labelling the source `env`, so our exported value
+      //    would no longer be the one the client thinks is in force.
+      writeFileSync(file, intact.replace(',source:"env"}', ',source:"settings"}'))
+      expect(await bundleContainsAll(file, group)).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+
   })
 })

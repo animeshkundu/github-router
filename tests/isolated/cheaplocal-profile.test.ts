@@ -13,7 +13,6 @@ import {
   validateCheapestProfilePrerequisites,
 } from "~/lib/launch-profile"
 import {
-  CHEAPLOCAL_CONSULT_MODEL,
   CHEAPLOCAL_PROFILE_ADVISOR_EFFORT,
   CHEAPLOCAL_PROFILE_CONTRACT,
   CHEAPLOCAL_PROFILE_MODELS,
@@ -167,9 +166,9 @@ describe("the contract derives from cheapest by spread", () => {
   const declared = {
     models: CHEAPLOCAL_PROFILE_MODELS,
     nativeModels: CHEAPLOCAL_PROFILE_CONTRACT.nativeModels,
-    advisorModel: "opus",
-    advisorClientModel: "local",
-    oracleModel: "opus",
+    advisorModel: "advisor",
+    advisorClientModel: "advisor",
+    oracleModel: "oracle",
     // The two consultants' declared efforts are a delta too: the cheapest
     // family resolves its consultants' efforts from a Copilot catalog row,
     // and a local consult declares the one number the wire actually carries
@@ -198,8 +197,8 @@ describe("the contract derives from cheapest by spread", () => {
 
   test("the model map changes only the two consultant slots", () => {
     expectDerived(CHEAPEST_PROFILE_MODELS, CHEAPLOCAL_PROFILE_MODELS, {
-      advisor: "opus",
-      oracle: "opus",
+      advisor: "advisor",
+      oracle: "oracle",
     })
     expect(CHEAPLOCAL_PROFILE_MODELS.lead).toBe(CHEAPEST_PROFILE_MODELS.lead)
     expect(CHEAPLOCAL_PROFILE_MODELS.explore).toBe(CHEAPEST_PROFILE_MODELS.explore)
@@ -209,19 +208,22 @@ describe("the contract derives from cheapest by spread", () => {
     expect(CHEAPLOCAL_PROFILE_MODELS.reviewer).toBe(CHEAPEST_PROFILE_MODELS.reviewer)
   })
 
-  test("both consultants send the same bare wire slug", () => {
-    expect(CHEAPLOCAL_PROFILE_CONTRACT.advisorModel).toBe(CHEAPLOCAL_CONSULT_MODEL)
-    expect(CHEAPLOCAL_PROFILE_CONTRACT.oracleModel).toBe(CHEAPLOCAL_CONSULT_MODEL)
+  test("the two consults carry the distinct ids the endpoint publishes", () => {
+    expect(CHEAPLOCAL_PROFILE_CONTRACT.advisorModel).toBe("advisor")
+    expect(CHEAPLOCAL_PROFILE_CONTRACT.oracleModel).toBe("oracle")
+    expect(CHEAPLOCAL_PROFILE_CONTRACT.advisorModel).not.toBe(
+      CHEAPLOCAL_PROFILE_CONTRACT.oracleModel,
+    )
+    expect(CHEAPLOCAL_PROFILE_CONTRACT.advisorModel).not.toBe("opus")
+    expect(CHEAPLOCAL_PROFILE_CONTRACT.oracleModel).not.toBe("opus")
   })
 
-  test("the client-visible Advisor pin is a transport label, not a model id", () => {
-    // The pin must survive Claude Code untouched: a recognized model alias is
-    // resolved through Claude Code's own registry (observed: `--advisor opus`
-    // arrives at the proxy as `claude-opus-5.5`), so it cannot be the pin.
-    expect(CHEAPLOCAL_PROFILE_CONTRACT.advisorClientModel).toBe("local")
-    expect(CHEAPLOCAL_PROFILE_CONTRACT.advisorClientModel).not.toBe(
-      CHEAPLOCAL_CONSULT_MODEL,
-    )
+  test("the client-visible Advisor pin survives Claude Code untouched", () => {
+    // The label coincides with the wire id because the endpoint publishes it,
+    // but what makes it a valid pin is that Claude Code does not resolve it: a
+    // recognized alias (`--advisor opus`) is canonicalized to `claude-opus-5.5`
+    // before it reaches the proxy, which breaks the strict drift check.
+    expect(CHEAPLOCAL_PROFILE_CONTRACT.advisorClientModel).toBe("advisor")
     // No window bracket: the profile knows nothing about the endpoint's model,
     // so it cannot claim a window for it.
     expect(CHEAPLOCAL_PROFILE_CONTRACT.advisorClientModel).not.toContain("[")

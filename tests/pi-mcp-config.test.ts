@@ -4,6 +4,7 @@ import os from "node:os"
 import path from "node:path"
 
 import { buildPiExtensionSource, buildPiSkills } from "~/lib/pi-extension"
+import { profileDescriptor } from "~/lib/launch-profile"
 import { buildPiSettingsJson, PI_HELPERS_WEB_ACCESS } from "~/lib/pi-models-settings"
 import {
   PI_MCP_NONCE_PLACEHOLDER,
@@ -234,9 +235,15 @@ describe("peersGroupDescription", () => {
   })
 
   test("an empty group with no artifact gate yields nothing to publish", () => {
-    // `local` keeps the group for the artifact tools alone. Without them the
-    // server would be advertised with no tools behind it.
+    // A filtered surface with neither personas nor artifacts has no tools to
+    // advertise. The local profiles do not take this branch: both carry the
+    // two opaque consults.
     expect(peersGroupDescription(new Set<string>(), false)).toBe("")
+    for (const profileId of ["local", "local2"] as const) {
+      const text = peersGroupDescription(profileDescriptor(profileId).personaAllowlist, false)
+      expect(text).toContain("oracle")
+      expect(text).toContain("advisor")
+    }
   })
 
   test("the artifact sentence rides whatever the persona filter admits", () => {

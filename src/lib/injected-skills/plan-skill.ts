@@ -77,8 +77,8 @@ export function buildPlanSkill(_searchEnabled?: boolean, profile?: PlanSkillProf
    send ONE bounded follow-up to the same Plan dispatch naming the exact gaps
    (at most 2 follow-up rounds total). If still underspecified, checkpoint
    with the gaps as residual risk instead of pretending the plan is complete.`
-  // `local2` carries an Advisor; `local` is Advisor-free by design.
-  const advisorStep = isCheapestFamily(profile) || profile === "local2"
+  // Both local members carry an Advisor, one over each transport.
+  const advisorStep = isCheapestFamily(profile) || isLocalFamily(profile)
     ? `
 6. Review the final plan with the Advisor before presenting it to the user:
    consult \`advisor\` once for a framing check. It is non-binding counsel;
@@ -87,7 +87,8 @@ export function buildPlanSkill(_searchEnabled?: boolean, profile?: PlanSkillProf
 `
     : ""
   // Step numbering follows the rendered procedure: the advisor review is
-  // step 6 on the cheapest family, so persistence/checkpoint shift by one.
+  // step 6 on the cheapest and local families, so persistence/checkpoint shift
+  // by one there.
   const persistStepNumber =
     5 + (leadPlansDirectly ? 1 : 0) + (advisorStep ? 1 : 0)
   const checkpointStepNumber = persistStepNumber + 1

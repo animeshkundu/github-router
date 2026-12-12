@@ -13,8 +13,8 @@
  *
  * Nothing in this file may characterize the local model. The endpoint is the
  * only fact the profile carries about it, so no name, window, price or speed
- * claim is made anywhere: the contract names a bare SLUG (`opus`) and a
- * transport, and prose that reaches the model describes the consultants by
+ * claim is made anywhere: the contract names the two ids the endpoint publishes
+ * and a transport, and prose that reaches the model describes the consultants by
  * transport ("the local model"), never by identity. The one effort the consult
  * requests (`LOCAL_CONSULT_EFFORT`) is the operator's setting, not a property
  * of the model.
@@ -40,17 +40,8 @@ import {
   CHEAPEST_PROFILE_SYNTHESIZED_PEERS,
   type CheapestProfileNativeAgentName,
 } from "./cheapest-profile-contract"
+import { LOCAL_CONSULT_MODELS } from "./local-consult-models"
 import { LOCAL_CONSULT_EFFORT } from "./local-egress-constants"
-
-/**
- * The one model id this profile sends to the local endpoint.
- *
- * Bare, like the `-m local` lead: the profile assumes nothing about which model
- * answers, and the endpoint maps the id itself. It is deliberately the SAME id
- * for the Advisor and the Oracle because a second spelling would imply a
- * distinction the profile cannot observe.
- */
-export const CHEAPLOCAL_CONSULT_MODEL = "opus" as const
 
 /**
  * The Copilot model the prompt-rewrite hooks run on. Under `cheaplocal` the
@@ -62,8 +53,8 @@ export const CHEAPLOCAL_PROFILE_REWRITE_MODEL = "gpt-5.6-sol" as const
 
 export const CHEAPLOCAL_PROFILE_MODELS = Object.freeze({
   ...CHEAPEST_PROFILE_MODELS,
-  advisor: CHEAPLOCAL_CONSULT_MODEL,
-  oracle: CHEAPLOCAL_CONSULT_MODEL,
+  advisor: LOCAL_CONSULT_MODELS.advisor,
+  oracle: LOCAL_CONSULT_MODELS.oracle,
 } as const)
 
 export const CHEAPLOCAL_PROFILE_NATIVE_AGENT_NAMES =
@@ -90,20 +81,18 @@ export const CHEAPLOCAL_PROFILE_LEAD_EFFORT = CHEAPEST_PROFILE_LEAD_EFFORT
 export const CHEAPLOCAL_PROFILE_ADVISOR_MODEL =
   CHEAPLOCAL_PROFILE_MODELS.advisor
 /**
- * Client-visible Advisor identity. A LABEL, not the model that answers: the
- * wire id sent to the endpoint is `CHEAPLOCAL_CONSULT_MODEL`, and nothing in
- * this profile can observe which model receives it.
+ * Client-visible Advisor identity. A LABEL, not a claim about what answers:
+ * the wire id sent to the endpoint is `CHEAPLOCAL_PROFILE_ADVISOR_MODEL`, and
+ * nothing in this profile can observe which model receives it.
  *
- * It is deliberately not a model id at all, for two reasons. First, naming a
- * model here would make the client UI claim that model is consulting, which the
- * profile cannot know. Second, Claude Code resolves a RECOGNIZED model alias
- * through its own registry before putting the value in the native Advisor
- * tool's `model` field: `--advisor opus` arrives at the proxy as
- * `claude-opus-5.5`, so an alias can never be a stable pin for the strict
- * client-drift check. `local` is not a model alias, so it passes through
- * verbatim.
+ * The label now coincides with the wire id because the endpoint publishes
+ * `advisor` as an id. What still makes it a valid pin is that Claude Code does
+ * NOT resolve it through its own alias registry: a RECOGNIZED alias is
+ * canonicalized before it reaches the native Advisor tool's `model` field
+ * (`--advisor opus` once arrived as `claude-opus-5.5`), which would break the
+ * strict client-drift check. `advisor` passes through verbatim.
  */
-export const CHEAPLOCAL_PROFILE_ADVISOR_CLIENT_MODEL = "local" as const
+export const CHEAPLOCAL_PROFILE_ADVISOR_CLIENT_MODEL = "advisor" as const
 export const CHEAPLOCAL_PROFILE_ADVISOR_CONTEXT_TOKENS =
   CHEAPEST_PROFILE_ADVISOR_CONTEXT_TOKENS
 export const CHEAPLOCAL_PROFILE_ADVISOR_TRANSCRIPT_TOKENS_DEFAULT =
@@ -117,11 +106,11 @@ export const CHEAPLOCAL_PROFILE_ADVISOR_TRANSCRIPT_TOKENS_MAX =
  * The declared effort is the one the wire sends.
  *
  * The local transport ignores the family's Copilot effort in favour of
- * `LOCAL_CONSULT_EFFORT`, so declaring the inherited value made three surfaces
- * describe one consult: the contract and the Pi agent frontmatter said
+ * `LOCAL_CONSULT_EFFORT`, so declaring the inherited value once made three
+ * surfaces describe one consult: the contract and the Pi agent frontmatter said
  * `medium`/`high` while `sendLocalMessages` wrote its own `max`. Declaring it
- * here makes the contract the source, and the sender now takes the value as a
- * parameter instead of holding a second copy.
+ * here makes the contract the source, and the sender takes the value as a
+ * parameter instead of holding a second copy. All three now read `high`.
  */
 export const CHEAPLOCAL_PROFILE_ADVISOR_EFFORT = LOCAL_CONSULT_EFFORT
 
@@ -158,8 +147,8 @@ export type CheaplocalProfileContract = typeof CHEAPLOCAL_PROFILE_CONTRACT
  * rather than on the profile id, so a future local-consult variant inherits the
  * wiring instead of needing a parallel branch in each site.
  *
- * Two members today: `cheaplocal` (its Advisor and Oracle) and `local` (its
- * Oracle). `local2` deliberately stays `"copilot"`: its Oracle and curated
+ * Two members today: `cheaplocal` and `local`, both with their Advisor and
+ * Oracle. `local2` deliberately stays `"copilot"`: its Oracle and curated
  * Advisor are billed, so they resolve and gate against the live catalog.
  */
 export type ConsultTransport =
