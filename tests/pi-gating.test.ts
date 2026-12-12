@@ -135,13 +135,13 @@ describe("MCP one-shot advisor parity", () => {
   test("local Pi routes both consults through the native MCP tools", () => {
     expect(profileDescriptor("local").personaAllowlist).toEqual(new Set(["oracle", "advisor"]))
     const digest = buildPiAppendSystem("local", { codeTool: true })
-    expect(digest).toContain("mcp__gh-router-peers__advisor")
-    expect(digest).toContain("mcp__gh-router-peers__oracle")
+    expect(digest).toContain("mcp__gh_router_peers__advisor")
+    expect(digest).toContain("mcp__gh_router_peers__oracle")
     expect(digest).toContain(FRESH_LOCAL_CONSULT_CONTRACT.trimEnd())
     expect(digest).toContain("Replace every credential, token, key, password")
     expect(digest).not.toContain("each costs real time and money")
     expect(buildPiAgentFiles("local")["agents/reviewer.md"]).toContain(
-      "mcp__gh-router-peers__advisor",
+      "mcp__gh_router_peers__advisor",
     )
   })
 
@@ -186,7 +186,7 @@ describe("pi --no-peers shrinks the surface", () => {
   })
 
   test("extension registers no consult tools either way", () => {
-    // Consults are `mcp__gh-router-peers__oracle` and the `advisor` subagent
+    // Consults are `mcp__gh_router_peers__oracle` and the `advisor` subagent
     // now, so `--no-peers` shrinks the MCP surface and the agent roster, not
     // the generated extension.
     const ext = buildPiExtensionSource({ profileId: "cheapest" })
@@ -331,11 +331,11 @@ describe("pi local profiles carry the consultants they can reach locally", () =>
     // use, which is worse than either emitting or omitting the persona.
     const local = buildPiSkills({ profileId: "local" })
     expect(local.map((s) => s.dir)).toEqual(["gh-oracle"])
-    expect(local[0].content).toContain("mcp__gh-router-peers__oracle")
+    expect(local[0].content).toContain("mcp__gh_router_peers__oracle")
     // `local2` keeps the same stateless MCP persona, billed to Sol.
     const local2 = buildPiSkills({ profileId: "local2" })
     expect(local2.map((s) => s.dir)).toEqual(["gh-oracle"])
-    expect(local2[0].content).toContain("mcp__gh-router-peers__oracle")
+    expect(local2[0].content).toContain("mcp__gh_router_peers__oracle")
   })
 
   test("--swe names no consultant on either local profile", () => {
@@ -384,12 +384,20 @@ describe("pi cheapest digest carries the fresh consult contract", () => {
     // check while quietly diverging from the Claude side.
     expect(digest).toContain(FRESH_CONSULT_CONTRACT.trimEnd())
     expect(digest).toContain("the shortest path, what to consider")
-    // Pi's `advisor` subagent is `defaultContext: fresh` with a read-only
-    // toolset, so it never sees the lead's conversation. Promising a curated
-    // view of the session would tell the lead to under-write the brief.
+    // The CURATED sentence is Claude's: it names Sol and claims a transcript
+    // view. Pi now ships the same transcript through the generated extension's
+    // `tool_call` seam, but the contract still cannot name a model — so the
+    // Pi variant describes the harness appending a transcript without naming
+    // who reads it.
     expect(digest).not.toContain(CHEAPEST_CONSULT_CONTRACT)
-    expect(digest).not.toContain("reads a curated view of this session")
-    expect(digest).toContain("the Advisor reads only what you write")
+    expect(digest).not.toContain("Sol reads a curated view of this session")
+    // Both front-ends now hand the consultant a bounded transcript, so the
+    // contract tells the lead to write the brief the transcript cannot — NOT
+    // that the consultant reads only what the lead writes, which would make it
+    // under-write a session the harness is already shipping.
+    expect(digest).toContain("appends a bounded transcript of this session")
+    expect(digest).toContain("write the brief that transcript cannot")
+    expect(digest).not.toContain("reads only what you write")
     // The pointer is Claude-specific: it ends by telling the reader the full
     // how-to is in their CLAUDE.md, which Pi does not load. If it ever appears
     // in a Pi digest, the lead is being sent after a file that is not there.
@@ -736,6 +744,16 @@ describe("pi digest: batch independent calls and bound slow ones", () => {
     expect(PI_PARALLEL_TOOL_LINE).toContain("concurrently")
     expect(PI_PARALLEL_TOOL_LINE).toContain("one round trip")
     expect(PI_PARALLEL_TOOL_LINE).toContain("dependent calls")
+    // The shell-chaining half. Pi's `bash` takes a whole command string, so the
+    // round-trip economy repeats one level down; the `&&`/`;` split is the
+    // reason the line is worth saying at all, so pin both forms and pin that
+    // the two are distinguished rather than mentioned.
+    for (const profileId of ["cheapest", "local"] as const) {
+      const digest = buildPiAppendSystem(profileId, { peers: true })
+      expect(digest).toContain("chain independent commands into one `bash` call")
+      expect(digest).toContain("`a && b`")
+      expect(digest).toContain("`a; b`")
+    }
   })
 
   test("the bounds line names the tools that take a timeout and the no-default fact", () => {

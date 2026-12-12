@@ -45,6 +45,18 @@ export interface LaunchRegistryEntry {
   /** Persona (peers-group) tool-name allow-list. `undefined` = unrestricted. */
   allowedPersonas?: ReadonlySet<string>
   /**
+   * Which front-end owns this launch: `pi` or `claude`.
+   *
+   * Only Pi runs the generated extension that appends a session digest to a
+   * consult's `context`. Several surfaces must therefore describe what will
+   * arrive differently per front-end — a Pi-curated tool description saying
+   * "a transcript is appended automatically" is a false statement on Claude,
+   * which has no such extension and would be told not to paste the very brief
+   * its consultant needs. `undefined` means "not Pi", so a launcher that
+   * forgets to set it gets the stock wording rather than a false promise.
+   */
+  surface?: "pi" | "claude"
+  /**
    * The client's own conversation id, learned from `x-claude-code-session-id`
    * on this launch's `/v1/messages` traffic.
    *

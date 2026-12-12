@@ -10,7 +10,7 @@
  *     `UserPromptSubmit` hook runs, so the two clients cannot disagree about
  *     when to search, when to spend a model call, or when to stay silent;
  *   - the PROSE is Pi's, not Claude's: the tip names Pi's
- *     `mcp__gh-router-search__code` and the fallback goal names the `subagent`
+ *     `mcp__gh_router_search__code` and the fallback goal names the `subagent`
  *     roster instead of `/gh-research` + `/gh-orchestrate` (skills Pi has none
  *     of, so naming them would point the model at something uncallable);
  *   - an empty string is the ordinary "nothing to inject" answer, never an

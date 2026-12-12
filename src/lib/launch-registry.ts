@@ -55,6 +55,7 @@ export function registerLaunch(params: {
   secret: string
   allowedGroups?: ReadonlySet<string>
   allowedPersonas?: ReadonlySet<string>
+  surface?: "pi" | "claude"
   launchId?: string
 }): LaunchRegistryEntry {
   if (params.leadPeersNonce && constantTimeStringEqual(params.nonce, params.leadPeersNonce)) {
@@ -68,6 +69,7 @@ export function registerLaunch(params: {
     profileId: params.profileId,
     allowedGroups: params.allowedGroups,
     allowedPersonas: params.allowedPersonas,
+    surface: params.surface,
     createdAt: Date.now(),
   }
   state.launchRegistry.set(entry.launchId, entry)

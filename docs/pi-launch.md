@@ -108,13 +108,51 @@ Copilot-billed credits. See
 [`default-models.md`](default-models.md#local-launch-profiles--m-local--m-local2)
 for the full contract.
 
-The consults are the MCP tools `mcp__gh-router-peers__oracle` and
-`mcp__gh-router-peers__advisor` (the latter on `cheapest`, `cheapest2`,
+The consults are the MCP tools `mcp__gh_router_peers__oracle` and
+`mcp__gh_router_peers__advisor` (the latter on `cheapest`, `cheapest2`,
 `local`, `local2`, and `cheaplocal`); each takes `{query, context}`, runs exactly one
 dispatch, and has no tools, images, or continuation. They are the ONLY consult
 surface: there is no `oracle` and no `advisor` subagent on any profile, and the
 bundled `oracle` is disabled in settings so it cannot be launched by name
 either.
+
+### Curated consult briefs
+
+On the five curated profiles — `cheapest`, `cheapest2`, `cheaplocal`, `local`,
+`local2` — a consult is no longer a cold-start that reads only the brief the
+model wrote. The generated extension's `tool_call` handler serializes a bounded
+view of the session and appends it to the consult's own `context` argument,
+between two plain-text markers
+(`src/lib/consult-digest-sentinels.ts`); the proxy splits on that marker and
+rebuilds the SAME layered brief Claude Code's native advisor tool receives,
+using the same renderer, extractors and assembler
+(`src/lib/pi-consult-curation.ts`, `services/advisor/advisor.ts`). One curated
+path, two front-ends.
+
+The seam mutates `event.input.context` in place rather than blocking the call:
+a `{ block: true }` return would surface the consult as a tool FAILURE, because
+Pi skips execution and records an error result. Mutating the declared argument
+means the existing dispatch is still the only dispatch, the call still returns
+a normal success, and `additionalProperties: false` on both consult schemas
+still holds (no field is added).
+
+The digest is Pi's conversation shape mapped to Anthropic's — `toolCall` →
+`tool_use`, a `role:"toolResult"` message → a user `tool_result` block — so the
+renderer's tool-aware compression keeps working. Pi's `thinking` blocks are
+dropped: they carry opaque provider replay data, not conversation.
+
+The **Advisor** gets the four-section layered prompt (`operator_focus`,
+`caller_context`, `session_transcript`, restated focus). The **Oracle** keeps
+its `Query:`/`Context:` envelope with the transcript appended — the same
+asymmetry the Claude path already has, reproduced rather than invented.
+
+The language gate (`consultBriefGateApplies`) still judges only the caller's
+words: it runs on the pre-marker remainder, so a repository file that happens
+to be non-English cannot refuse an English brief. Everything fails open — an
+empty, unparseable, or over-budget digest leaves the call exactly as the model
+wrote it, and the digest is dropped rather than turning a legal call into a
+refusal. Curation also turns on the caller's redaction instruction, because the
+brief now carries transcript content the caller authored.
 
 Roster notes: our `reviewer` agent file intentionally shadows the same-named
 pi-subagents builtin (pinned model); builtin
@@ -171,7 +209,7 @@ plus the mode identity. Each surface rides a flag:
 
 | Flag | Default | Surface |
 |---|---|---|
-| `--peers` / `--no-peers` | **on** | Native agent files, the `peers` MCP group (`mcp__gh-router-peers__oracle` on every profile, plus `mcp__gh-router-peers__advisor` on `cheapest`/`cheapest2`/`local2`), `gh-oracle` skill, `pi-subagents` package (**extensions only** — its skills/prompts are filtered out so they never reach Ctrl+O). The consults are the MCP tools, not subagents, and the bundled `oracle` is disabled so no alias survives. `--no-peers` drops all of it (plus the server-side allow-list) and validates the lead model only. |
+| `--peers` / `--no-peers` | **on** | Native agent files, the `peers` MCP group (`mcp__gh_router_peers__oracle` on every profile, plus `mcp__gh_router_peers__advisor` on `cheapest`/`cheapest2`/`local`/`local2`), `gh-oracle` skill, `pi-subagents` package (**extensions only** — its skills/prompts are filtered out so they never reach Ctrl+O). The consults are the MCP tools, not subagents, and the bundled `oracle` is disabled so no alias survives. `--no-peers` drops all of it (plus the server-side allow-list) and validates the lead model only. |
 | `--helpers` / `--no-helpers` | **on** (peers-gated) | Helpful bundle, extensions-only filtered: allowlisted `pi-agent-extensions` (`sessions`, `ask-user`, `todos`, `handoff`, `context`, `answer`, `cwd-history`, `session-breakdown`, `notify` — no `review`/`loop`/`workflow`/`control`/footer and no `files` picker, whose `ctrl+shift+o` would collide with the UI's extra-detail toggle), plus `pi-web-access` only when neither `--search` nor `--browse` is on (else it double-pays our ColBERT/browser surfaces). `--no-helpers` keeps `pi-subagents` + `gh-router-pi` only. Peerless launches skip the bundle (no delegation floor). |
 | `--ui` / `--no-ui` | **on** | Claude-Code look: Pi follows the terminal's own palette (`theme: system`, `terminalTheme: true`) — the same colours the terminal uses for every other tool, and light/dark switches are tracked automatically. The six genuine Claude Code palettes still ship themes-only from `better-claude-code-ui` (`claude-code-dark` `#D77757` coral, `claude-code-light`, …), one `/settings` pick away. cc-ui chrome derives from the active theme (`themeAdaptive: true`), tool rows collapse to one line (`summary`/`count` modes) on transparent backgrounds, and finished thinking collapses to `Thought for Xs` (`thinkingMode: live`). Bash row labels stay **off**: upstream's `model` default adds a tool field plus an instruction line to every turn, a standing token cost for a cosmetic. Thinking blocks hidden via native `hideThinkingBlock` regardless of this flag (the cc-ui `Thought for Xs` one-liner has no off switch upstream — it is the minimum). Presentational only, zero model cost. `--no-ui` restores stock Pi rendering. `pi-code` behaviors stay a manual recipe — its `/memory` + `/context` commands would collide with the router-owned pair (Pi offers no per-command filtering inside one extension). |
 | `--swe` | off | Pipeline surface: the `gh-delegate` skill and the `review` / `parallel-review` prompts |
@@ -371,12 +409,12 @@ Pi allows `--no-peers`. Do not "fix" this back into parity.
   out with `GH_ROUTER_PI_NO_PACKAGE_CACHE=1`.
 - **Subagents via `pi-subagents` + our agents.** The `gh-router-pi`
   extension registers no model-facing tools; every consult and search tool
-  arrives through native MCP as `mcp__gh-router-peers__oracle`,
-  `mcp__gh-router-search__code`, and the rest. The extension keeps two
+  arrives through native MCP as `mcp__gh_router_peers__oracle`,
+  `mcp__gh_router_search__code`, and the rest. The extension keeps two
   non-tool seams: the prompt-submit relay and the statusline footer.
   Guidance lives in skills (`gh-oracle`, `gh-search-first`, `gh-delegate`)
   and the `/review` and `/parallel-review` prompts, all pointing at those MCP
-  tool names. `gh-oracle` steers consults to `mcp__gh-router-peers__oracle`;
+  tool names. `gh-oracle` steers consults to `mcp__gh_router_peers__oracle`;
   there is no subagent fallback to point at.
 - **Per-prompt brief, full `UserPromptSubmit` parity.** The extension
   registers a `before_agent_start` handler that relays the user's prompt to a
@@ -409,7 +447,7 @@ Pi allows `--no-peers`. Do not "fix" this back into parity.
 
   Only the PROSE differs, through `PromptProseOverrides`: Pi has no
   `/gh-research` or `/gh-orchestrate` skills and its native MCP servers carry
-  the `gh-router-` prefix, so the tip names `mcp__gh-router-search__code` and
+  the `gh-router-` prefix, so the tip names `mcp__gh_router_search__code` and
   the fallback goal names the `subagent` roster (Explore for recon,
   General-Purpose for scoped implementation, reviewer for verification).
   Naming Claude's nouns there would point the model at tools and skills that

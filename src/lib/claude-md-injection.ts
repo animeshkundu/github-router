@@ -539,24 +539,24 @@ export const LOCAL_CONSULT_ADVISOR_CONTRACT = CHEAPEST_CONSULT_CONTRACT.replace(
   )
 
 /**
- * Transport sibling of `CHEAPEST_CONSULT_CONTRACT` for a front-end whose
- * consultant receives no transcript at all.
+ * Transport sibling of `CHEAPEST_CONSULT_CONTRACT` for the Pi front-end.
  *
  * The body is the cheapest contract's, with the one transport sentence
- * replaced: instead of "Sol reads a curated view of this session", the lead is
- * told to make the brief self-contained because the Advisor reads only what
- * the lead writes. Everything else — budget, anchors, disqualifiers,
- * discriminator — is identical, so the consult policy cannot drift between
- * the two front-ends.
+ * replaced. Pi's consultants are MCP tools, so the extension serializes a
+ * bounded session view into the consult's own `context` argument before
+ * dispatch (`./pi-consult-curation`), and the proxy rebuilds the same layered
+ * brief the Claude path sends. What the lead must still write is the brief —
+ * the transcript gives the consultant the session, not the decision.
  *
- * Used by the Pi launcher, whose `advisor` subagent is `defaultContext:
- * fresh` with a read-only toolset: it never sees the lead's conversation, so
- * the curated-view sentence would be false there. The Claude launcher keeps
- * `CHEAPEST_CONSULT_CONTRACT`, which describes what its curated path really
- * sends.
+ * This used to say "the Advisor reads only what you write", which described a
+ * Pi that shipped a fresh subagent per consult. It ships MCP tools and a
+ * digest now, so that sentence would tell the lead to under-write a brief the
+ * consultant is already being handed the session for. Everything else —
+ * budget, anchors, disqualifiers, discriminator — is identical, so the consult
+ * policy cannot drift between the two front-ends.
  */
 export const FRESH_CONSULT_CONTRACT =
-  "Consulting `advisor` and `oracle` (a small budget — choose wisely): you have roughly 8-10 advisor calls for this session, and each costs real time and money, so spend them only where direction changes the outcome. Advisor and Oracle give you COUNSEL on HOW — and sometimes WHAT — to do: the shortest path, what to consider or look at, planning, strategy, and direction. They never replace evidence you can gather yourself: anything a search, read, build, test, or run can settle, settle it yourself — never spend a consult on it. Spend a consult on: (1) a pre-commit framing check, after you have oriented but before you lock an approach on a non-trivial task; (2) an unresolvable judgment call — conflicting evidence, or a stale-knowledge / high-consequence risk or severity call; (3) a pre-presentation framing check on the final plan. Do NOT spend one on routine progress, reassurance, completion ritual, or a moment that belongs to `reviewer` (verify/reproduce a change) or `oracle` (a self-contained technical/algorithmic/spec/architectural trade-off). Discriminator: session-trajectory / framing / momentum questions and how-to-approach go to `advisor`; self-contained technical/architectural trade-offs go to `oracle`; verification and reproduction go to `reviewer`; facts go to direct evidence. How to call: make the brief self-contained — the Advisor reads only what you write — so state the objective, your current job, what you verified / suspect is missing / ruled irrelevant, your confidence and what being wrong would cost, and one neutral question phrased with any competing hypotheses. Never paste raw tool output or ask it to \"review the whole thing\". State your confidence after you have committed to a position, not before, and weigh the reply against verified repository evidence — counsel is direction, not dictation, and you own the decision.\n\n"
+  "Consulting `advisor` and `oracle` (a small budget — choose wisely): you have roughly 8-10 advisor calls for this session, and each costs real time and money, so spend them only where direction changes the outcome. Advisor and Oracle give you COUNSEL on HOW — and sometimes WHAT — to do: the shortest path, what to consider or look at, planning, strategy, and direction. They never replace evidence you can gather yourself: anything a search, read, build, test, or run can settle, settle it yourself — never spend a consult on it. Spend a consult on: (1) a pre-commit framing check, after you have oriented but before you lock an approach on a non-trivial task; (2) an unresolvable judgment call — conflicting evidence, or a stale-knowledge / high-consequence risk or severity call; (3) a pre-presentation framing check on the final plan. Do NOT spend one on routine progress, reassurance, completion ritual, or a moment that belongs to `reviewer` (verify/reproduce a change) or `oracle` (a self-contained technical/algorithmic/spec/architectural trade-off). Discriminator: session-trajectory / framing / momentum questions and how-to-approach go to `advisor`; self-contained technical/architectural trade-offs go to `oracle`; verification and reproduction go to `reviewer`; facts go to direct evidence. How to call: the harness appends a bounded transcript of this session to your `context` automatically, so write the brief that transcript cannot: the objective, your current job, what you verified / suspect is missing / ruled irrelevant, your confidence and what being wrong would cost, and one neutral question phrased with any competing hypotheses. Do not paste raw tool output or ask it to \"review the whole thing\" — it already has the transcript. State your confidence after you have committed to a position, not before, and weigh the reply against verified repository evidence — counsel is direction, not dictation, and you own the decision.\n\n"
 
 /**
  * Fresh-context sibling for a local-consult front-end.
@@ -575,8 +575,8 @@ export const FRESH_LOCAL_CONSULT_CONTRACT = FRESH_CONSULT_CONTRACT
     "a high-consequence risk or severity call",
   )
   .replace(
-    "Never paste raw tool output",
-    `${LOCAL_CONSULT_REDACTION_LINE} Never paste raw tool output`,
+    "Do not paste raw tool output",
+    `${LOCAL_CONSULT_REDACTION_LINE} Do not paste raw tool output`,
   )
 
 /**

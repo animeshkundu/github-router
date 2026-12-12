@@ -435,12 +435,20 @@ describe("pi-memory-bridge extension", () => {
         scopedRules: [{ file: "f", body: "b", globs: ["**/*.ts"], source: "s" }],
       },
     })
-    expect(withBridge).toContain("tool_result")
-    expect(withBridge).toContain("memory")
+    expect(withBridge).toContain("Memory bridge")
+    expect(withBridge).toContain("globToRegExp")
     expect(withBridge).toContain("/context")
 
+    // The bridge section is the thing under test, so the absence assertion
+    // names ITS markers. `tool_result` used to stand in for them, but the
+    // curated-consult seam inlines a session serializer that legitimately
+    // contains `type: "tool_result"` on every curated profile — a shared string
+    // is not a shared feature, and asserting on one made an unrelated section's
+    // contents look like a bridge.
     const bare = buildPiExtensionSource({ profileId: "cheapest" })
-    expect(bare).not.toContain("tool_result")
+    expect(bare).not.toContain("Memory bridge")
+    expect(bare).not.toContain("globToRegExp")
+    expect(bare).not.toContain("scopedRules")
   })
 
   test("/memory and /context exist even when the bridge collected nothing", async () => {

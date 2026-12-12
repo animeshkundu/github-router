@@ -5,13 +5,15 @@ import {
   piLeadThinking,
   piOracleEnabled,
 } from "./pi-models-settings"
-import { isBalancedFamily, isCheapestFamily } from "./profile-family"
+import { isBalancedFamily, isCheapestFamily, consultIsCurated } from "./profile-family"
 import {
   AIC_STATUSLINE_DISABLE_ENV,
 } from "./aic-statusline-settings"
 import { buildPiAddDirSection } from "./pi-add-dir"
 import { buildPiPasteSection } from "./pi-paste-flat"
 import { buildPiPlanModeSection } from "./pi-plan-mode"
+import { buildPiConsultCurationSection } from "./pi-consult-section"
+import { piConsultToolName, piMcpServerKey, piMcpToolName } from "./pi-tool-name"
 import { PI_REBRIEF_INPUT_REFUSAL } from "./hook-prompt-brief"
 import {
   PI_STATUS_COMMAND_ENV,
@@ -593,6 +595,17 @@ export function buildPiExtensionSource(opts: {
   // on both counts. `peers` is default-ON for existing callers; a launch that
   // passes it explicitly suppresses every peer-backed seam, including rebrief.
   const promptBrief = opts.peers !== false && isCheapestFamily(opts.profileId)
+  // Curated consults: the SAME set Claude's native Advisor already curates
+  // (`consultIsCurated`). On these profiles both consultants receive a
+  // proxy-assembled brief instead of the model's hand-written summary, which is
+  // the point of the shared definition — one curated path, two front-ends.
+  // Gated on `peers` as well: a peerless launch publishes no consult tools at
+  // all, so an enrichment seam there would have nothing to enrich.
+  const consultCuration =
+    opts.peers !== false && consultIsCurated(opts.profileId)
+  // Both seams need the raw MCP channel; only the prompt brief needs its
+  // timeout, since curation is a local mutation with no round trip.
+  const needsMcpChannel = promptBrief || consultCuration
   const lines: Array<string> = []
   lines.push(
     `// gh-router-pi extension (${opts.profileId} mode). Generated per launch; do not edit.`,
@@ -602,11 +615,15 @@ export function buildPiExtensionSource(opts: {
     `import { statSync, readdirSync, existsSync } from "node:fs";`,
     ``,
     `function stripNul(s) { return String(s ?? "").replace(/\\0/g, ""); }`,
-    ...(promptBrief
+    ...(needsMcpChannel
       ? [
           `const MCP_URL = (process.env.GH_ROUTER_HOOK_MCP_URL ?? "").replace(/\\/+$/, "");`,
           `const MCP_NONCE = process.env.GH_ROUTER_HOOK_NONCE ?? "";`,
           `const PI_WORKSPACE = (process.env.GH_ROUTER_WORKSPACE ?? "").trim();`,
+        ]
+      : []),
+    ...(promptBrief
+      ? [
           // Backstop only. The proxy bounds its own rewrite at
           // CHEAPEST_REWRITE_TIMEOUT_MS (30s) and answers with an empty text
           // block on a timeout, so this is what catches a hung socket rather
@@ -619,7 +636,7 @@ export function buildPiExtensionSource(opts: {
     `const LEAD_THINKING = ${JSON.stringify(piLeadThinking(opts.profileId))};`,
     `void LEAD_MODEL; void LEAD_THINKING;`,
     ``,
-    ...(promptBrief
+    ...(needsMcpChannel
       ? [
           // The prompt-submit relay is the extension's only MCP call now. Every
           // model-facing tool arrives through Pi's own `mcp.json` (native MCP),
@@ -660,6 +677,9 @@ export function buildPiExtensionSource(opts: {
   }
   if (opts.foreign && opts.foreign.agents.length + opts.foreign.index.length > 0) {
     lines.push(...buildPiForeignAgentsSection(opts.foreign))
+  }
+  if (consultCuration) {
+    lines.push(...buildPiConsultCurationSection())
   }
   lines.push(
     // Statusline footer (always on — like Claude's operating defaults, not a
@@ -820,13 +840,26 @@ export function buildPiSkills(opts: {
     // branch that used to live here existed for the deprecated `oracle` alias,
     // which is gone — a branch naming a target the roster cannot launch would
     // answer exactly as helpfully as a -32601.
+    // The tool name comes from `pi-tool-name`: Pi sanitizes the server key into
+    // the registered tool name, so the `mcp.json` spelling is not callable.
+    // What the consultant reads is stated the way it arrives — on a curated
+    // profile the extension appends a bounded transcript, so "sees only what
+    // you pass" would be false and would make the oracle look colder than it is.
     const oracleBody = [
-      "Call `mcp__gh-router-peers__oracle` (load it with `tool_search` if it is",
-      "not in the tool list yet) with the decision, the options considered, and",
-      "the missing-context gaps. The oracle is cold-start and tool-less: it sees",
-      "only what you pass, and it cannot read the repository on its own. There is",
-      "no oracle subagent. Its verdict is advisory — verify with tests and code,",
-      "never substitute votes for verification.",
+      `Call \`${piConsultToolName("oracle")}\` (load it with \`tool_search\` if it`,
+      "is not in the tool list yet) with the decision, the options considered, and",
+      consultIsCurated(opts.profileId)
+        ? "the missing-context gaps. The oracle is tool-less and reads a bounded"
+        : "the missing-context gaps. The oracle is cold-start and tool-less: it sees",
+      consultIsCurated(opts.profileId)
+        ? "transcript of this session appended to your `context`; it still cannot read"
+        : "only what you pass, and it cannot read the repository on its own. There is",
+      consultIsCurated(opts.profileId)
+        ? "the repository on its own. There is no oracle subagent. Its verdict is"
+        : "no oracle subagent. Its verdict is advisory — verify with tests and code,",
+      consultIsCurated(opts.profileId)
+        ? "advisory — verify with tests and code, never substitute votes for verification."
+        : "never substitute votes for verification.",
     ]
     skills.push({
       dir: "gh-oracle",
@@ -853,7 +886,7 @@ export function buildPiSkills(opts: {
         "",
         "# Search first",
         "",
-        "Use `mcp__gh-router-search__code` (semantic by default; load it with",
+        `Use \`${piMcpToolName(piMcpServerKey("search"), "code")}\` (semantic by default; load it with`,
         "`tool_search` if it is not in the tool list yet) before broad reads. The",
         "response labels its `source`: `semantic`, `lexical`, or",
         "`lexical-fallback` — a fallback is never silent, so retry narrower on",

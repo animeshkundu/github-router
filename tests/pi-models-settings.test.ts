@@ -119,9 +119,9 @@ describe("pi balanced profile", () => {
       expect(piAdvisorModel(profileId)).toBeDefined()
       expect(piAdvisorToolReachable(profileId)).toBe(true)
       const files = buildPiAgentFiles(profileId)
-      expect(files["agents/reviewer.md"]).toContain("mcp__gh-router-peers__advisor")
+      expect(files["agents/reviewer.md"]).toContain("mcp__gh_router_peers__advisor")
       const digest = buildPiAppendSystem(profileId)
-      expect(digest).toContain("mcp__gh-router-peers__advisor")
+      expect(digest).toContain("mcp__gh_router_peers__advisor")
       // The full consult policy still rides the digest on every
       // advisor-bearing profile, not a pointer to a file Pi never writes.
       const expected = ["local"].includes(profileId)
@@ -136,9 +136,9 @@ describe("pi balanced profile", () => {
       expect(piAdvisorToolReachable(profileId)).toBe(false)
       const files = buildPiAgentFiles(profileId)
       for (const content of Object.values(files)) {
-        expect(content).not.toContain("mcp__gh-router-peers__advisor")
+        expect(content).not.toContain("mcp__gh_router_peers__advisor")
       }
-      expect(buildPiAppendSystem(profileId)).not.toContain("mcp__gh-router-peers__advisor")
+      expect(buildPiAppendSystem(profileId)).not.toContain("mcp__gh_router_peers__advisor")
     }
   })
 
@@ -505,25 +505,29 @@ describe("pi models.json local profiles", () => {
       // The reviewer is a leaf with a prompt-level call budget. It used to
       // carry a nesting grant naming the `advisor` alias; that target is gone.
       expect(reviewer).not.toContain("allowedAgents")
-      expect(reviewer).toContain("mcp__gh-router-peers__advisor")
+      expect(reviewer).toContain("mcp__gh_router_peers__advisor")
       expect(reviewer).toContain("at most 5 advisor calls")
       const digest = buildPiAppendSystem(profileId)
-      expect(digest).toContain("mcp__gh-router-peers__oracle")
-      expect(digest).toContain("mcp__gh-router-peers__advisor")
+      expect(digest).toContain("mcp__gh_router_peers__oracle")
+      expect(digest).toContain("mcp__gh_router_peers__advisor")
       // One sentence states the whole surface, so no prose can drift into
       // advertising an alias that no longer exists.
       expect(digest).toContain("there are no advisor or oracle subagents")
       expect(digest).not.toContain("deprecated alias")
       // Fresh context and cost/verification framing survive the transport switch.
       expect(digest).toContain("Consulting `advisor` and `oracle`")
-      expect(digest).toContain("make the brief self-contained")
+      // ...but the "write it all yourself" sentence does not: Pi now appends a
+      // bounded transcript to the consult, so the lead is told to write what
+      // the transcript cannot rather than to duplicate the session.
+      expect(digest).toContain("appends a bounded transcript of this session")
+      expect(digest).not.toContain("make the brief self-contained")
       expect(digest).toContain("each costs real time and money")
       expect(digest).toContain("Verify, don't vote")
     }
     // The skills and prompts carry the consults too, and neither names an alias.
     const skills = buildPiSkills({ profileId: "cheapest", peers: true, swe: true })
     const oracleSkill = skills.find((s) => s.dir === "gh-oracle")!
-    expect(oracleSkill.content).toContain("mcp__gh-router-peers__oracle")
+    expect(oracleSkill.content).toContain("mcp__gh_router_peers__oracle")
     expect(oracleSkill.content).toContain("no oracle subagent")
     expect(oracleSkill.content).not.toContain("deprecated alias")
     // Only the two review prompts exist; `/plan-review` went with the alias.

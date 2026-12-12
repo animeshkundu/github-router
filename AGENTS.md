@@ -23,6 +23,11 @@ A reverse proxy that exposes GitHub Copilot as OpenAI and Anthropic compatible A
 - **Start (prod):**
   `bun run start`
 
+## Working with the Harness
+
+- **Batch independent calls:** issue N reads, searches, or `ls` calls in one message; they run concurrently and cost one round trip instead of N turns. The same economy applies inside a shell: chain independent commands into one `bash` call (`a && b` when `b` needs `a` to have succeeded, `a; b` when both should run regardless). Keep dependent calls and two edits of the same file in separate turns.
+- **Bound every shell call:** pass `timeout` (seconds) to `bash`/`powershell`; neither has a default, and the process tree is killed at the bound rather than left running. An expired bound means the command was too broad — narrow it and re-issue.
+
 ## Code Style Guidelines
 
 - **Imports:**

@@ -6,10 +6,12 @@ import { LOCAL_CONSULT_REDACTION_LINE } from "./local-consult-redaction"
 import { profileDescriptor } from "./launch-profile"
 import { LOCAL_CONSULT_MODELS } from "./local-consult-models"
 import { LOCAL_PROFILE_TIER_MODELS } from "./local-profile-contract"
+import { piConsultToolName } from "./pi-tool-name"
 import { LAUNCH_SECRET_HEADER } from "./messages-identity-preflight"
 import {
   balancedContractFor,
   cheapestContractFor,
+  consultIsCurated,
   consultIsLocalTransport,
   isBalancedFamily,
   isCheapestFamily,
@@ -192,12 +194,18 @@ export const PI_SEARCH_ORDER_LEXICAL_LINE =
  * concurrently with no semaphore (`src/vendor/pi/agent/agent-loop.ts`,
  * `executeToolCallsParallel` -> `Promise.all`), and its own system prompt never
  * mentions batching, so a model that issues one call per turn pays a full
- * round trip per lookup. The second half is not a hedge: two edits of the same
- * file in one batch race, and a call whose arguments come from an earlier
- * result cannot be batched at all.
+ * round trip per lookup. The same economy exists one level down: Pi's `bash`
+ * takes a whole command STRING and spawns a shell with it
+ * (`dist/core/tools/bash.js`: `command: Type.String` -> `spawn(shell, [...,
+ * command])`), so several independent commands can ride one call. The
+ * `&&`/`;` split is not pedantry — `a && b` fails closed when `a` fails, `a; b`
+ * still runs `b`, and which one is correct depends on whether `b` assumes `a`
+ * succeeded. The tail is not a hedge either: two edits of the same file in one
+ * batch race, and a call whose arguments come from an earlier result cannot be
+ * batched at all.
  */
 export const PI_PARALLEL_TOOL_LINE =
-  "- Batch independent tool calls into one message: they run concurrently, so N reads, searches, or `ls` calls cost one round trip instead of N turns. Keep dependent calls and two edits of the same file in separate turns."
+  "- Batch independent tool calls into one message: they run concurrently, so N reads, searches, or `ls` calls cost one round trip instead of N turns. The same economy applies inside a shell: chain independent commands into one `bash` call (`a && b` when `b` needs `a` to have succeeded, `a; b` when both should run regardless) instead of paying a call each. Keep dependent calls and two edits of the same file in separate turns."
 
 /**
  * The bounded-call steer. `timeout` is the ONLY per-call bound Pi exposes, and
@@ -310,7 +318,8 @@ export function piOracleEnabled(_profileId: PiProfileId): boolean {
 /**
  * Which model answers the Oracle.
  *
- * The Oracle is the `mcp__gh-router-peers__oracle` MCP tool; this is the model
+ * The Oracle is the `mcp__gh_router_peers__oracle` MCP tool (see
+ * `./pi-tool-name` for why the spelling differs from the `mcp.json` key); this is the model
  * that tool dispatches, rendered into the mirror's `models.json` so the row has
  * a live id to resolve. Always a real id: a Copilot slug on every profile whose
  * consult is billed, and the opaque `oracle` id on `local`, whose consult goes
@@ -1611,7 +1620,7 @@ function roleDescription(
   // `advisor` aliases are gone — so a description points at the tool and names
   // no roster target behind it.
   const consultNote = piOracleToolReachable(profileId)
-    ? " May call mcp__gh-router-peers__oracle when a decision feels risky."
+    ? ` May call ${piConsultToolName("oracle")} when a decision feels risky.`
     : ""
   if (role.name === "Explore") {
     return "Fast read-only recon: locate code, answer evidence questions, return compressed context."
@@ -1632,7 +1641,7 @@ function roleDescription(
   // follows it. The same reasoning covers a profile whose allow-list withheld
   // the tool, so that case says nothing about a consult at all.
   return piAdvisorToolReachable(profileId)
-    ? "Code review and assessment, including reproducing and root-causing a failure. May call mcp__gh-router-peers__advisor on uncertainty it cannot settle by evidence."
+    ? `Code review and assessment, including reproducing and root-causing a failure. May call ${piConsultToolName("advisor")} on uncertainty it cannot settle by evidence.`
     : "Code review and assessment, including reproducing and root-causing a failure."
 }
 
@@ -1804,9 +1813,15 @@ export function buildPiAgentFiles(
       : []
     // `timeout` is a `bash`/`powershell` parameter. Only roles that hold a shell
     // get it: the reviewer does not (`tools:` omits bash), so an instruction to
-    // pass one would be a dead pointer in its own prompt.
+    // pass one would be a dead pointer in its own prompt. The chaining half
+    // rides the same gate for the same reason — a role without a shell cannot
+    // chain commands, and the reviewer's own batching line already stops at
+    // searches and reads.
     const boundsSteer = gatheringSteer
-      ? ["Pass `bash` a `timeout` (seconds) for anything that can hang: there is no default."]
+      ? [
+          "Pass `bash` a `timeout` (seconds) for anything that can hang: there is no default.",
+          "Chain independent commands into one `bash` call (`a && b` when `b` needs `a` to have succeeded, `a; b` when both should run regardless) rather than paying a call each.",
+        ]
       : []
     if (role.name === "Explore") {
       lines.push(
@@ -1835,9 +1850,19 @@ export function buildPiAgentFiles(
       );
       if (advisorTool) {
         lines.push(
-          "For a single consult call `mcp__gh-router-peers__advisor` (load it with",
+          `For a single consult call \`${piConsultToolName("advisor")}\` (load it with`,
           "`tool_search` if it is not in the tool list yet); it is the one-shot",
-          "consult and sees only the brief you write. There is no advisor subagent to",
+          // What the consultant reads, stated the way it actually arrives. On a
+          // curated profile the extension appends a bounded transcript, so
+          // "sees only the brief you write" would under-write the one brief the
+          // reviewer is best placed to write.
+          ...(consultIsCurated(profileId)
+            ? [
+                "consult that receives a bounded transcript of your session appended to",
+                "your `context` automatically — write the brief that transcript cannot.",
+              ]
+            : ["consult and sees only the brief you write."]),
+          "There is no advisor subagent to",
           "launch: the tool is the only surface, so do not go looking for one.",
           "You own the verdict; the advisor is counsel, never authority: it never",
           "approves, vetoes, or decides for you.",
@@ -2065,9 +2090,9 @@ export function buildPiAppendSystem(
     // the roster cannot launch.
     if (oracle) {
       lines.push(
-        `- Call mcp__gh-router-peers__oracle for a single second opinion when the decision itself feels risky.`,
+        `- Call ${piConsultToolName("oracle")} for a single second opinion when the decision itself feels risky.`,
         advisorTool
-          ? `- Call mcp__gh-router-peers__advisor for a single final-plan review (advisory) before presenting it.`
+          ? `- Call ${piConsultToolName("advisor")} for a single final-plan review (advisory) before presenting it.`
           : `- There is no advisor in this mode: oracle is the only consultant.`,
         `- Verify, don't vote: consultant verdicts never substitute for running the tests.`,
       )
@@ -2097,13 +2122,14 @@ export function buildPiAppendSystem(
     // exist. The full contract rides the digest instead; it is the FRESH
     // variant of the same text the Claude directive uses, which is the
     // property that actually matters: the consult policy cannot drift
-    // between the two front-ends. The transport is all that differs: a Pi
-    // consult is always a cold-start MCP call that reads only the brief the
-    // lead writes, while the Claude path forwards a curated transcript view.
+    // between the two front-ends. Both front-ends now hand the consultant a
+    // curated view of the session — Claude natively, Pi through the generated
+    // extension's `tool_call` seam — so the FRESH variant describes that
+    // instead of a cold-start that reads only the written brief.
     if (advisorTool) {
       lines.push(
         "",
-        "- mcp__gh-router-peers__advisor / mcp__gh-router-peers__oracle are the only consult surfaces; there are no advisor or oracle subagents.",
+        `- ${piConsultToolName("advisor")} / ${piConsultToolName("oracle")} are the only consult surfaces; there are no advisor or oracle subagents.`,
         (consultIsLocalTransport(profileId)
           ? FRESH_LOCAL_CONSULT_CONTRACT
           : FRESH_CONSULT_CONTRACT

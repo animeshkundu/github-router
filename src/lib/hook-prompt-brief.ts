@@ -58,15 +58,18 @@ import {
 } from "./orchestration/stop-gate-policy"
 import { isCheapestFamily } from "./profile-family"
 import { buildStaticPack } from "./static-context-pack"
+import { piMcpToolName, piMcpServerKey } from "./pi-tool-name"
 import { runUnifiedCodeSearch } from "./unified-code-search"
 
 /**
  * Pi's native MCP servers are always `gh-router-`-prefixed
  * (`PI_MCP_SERVER_PREFIX`, so a user's own `search` entry can never shadow
  * one), which puts the search group under a different tool name than the bare
- * key Claude Code resolves.
+ * key Claude Code resolves — and Pi then sanitizes the key's hyphen to `_` when
+ * it registers the tool (`./pi-tool-name`), so the hyphenated `mcp.json` key is
+ * not a callable name in a Pi session either. Derived, never written by hand.
  */
-export const PI_PROMPT_SEARCH_TOOL = "mcp__gh-router-search__code"
+export const PI_PROMPT_SEARCH_TOOL = piMcpToolName(piMcpServerKey("search"), "code")
 
 /**
  * Model + effort for the scope inference. Deliberately the same pair the

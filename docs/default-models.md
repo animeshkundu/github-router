@@ -359,7 +359,7 @@ curated-Advisor gate keys on transport, so neither tool is disabled.
 
 For Pi, every profile has an Oracle — including `local`, whose Oracle runs on
 the local `oracle` consult id described above. The MCP tools
-`mcp__gh-router-peers__oracle` and `mcp__gh-router-peers__advisor` are the only
+`mcp__gh_router_peers__oracle` and `mcp__gh_router_peers__advisor` are the only
 consults (`{query, context}`, one dispatch, no tools): `oracle` on every
 profile, `advisor` on `cheapest`, `cheapest2`, `local`, `local2` and `cheaplocal`,
 absent on both balanced profiles. There is no `oracle` and no

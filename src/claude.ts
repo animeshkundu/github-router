@@ -1601,6 +1601,10 @@ export const claude = defineCommand({
           secret: launchSecret,
           allowedGroups: fastDescriptor.allowedGroups,
           allowedPersonas: fastDescriptor.personaAllowlist,
+          // Claude Code has no generated extension and no digest seam, so its
+          // consult `context` is always exactly what the model wrote. Surfaces
+          // that differ by front-end read this (see `consultBriefIsCurated`).
+          surface: "claude",
         })
         if (isPinnedProfile) fastLaunchId = launchEntry.launchId
 
