@@ -187,6 +187,13 @@ describe("pi native agent files (pi-subagents contract)", () => {
         expect(content).toContain("systemPromptMode: replace")
         // max_turns is not a known pi-subagents field (silently inert).
         expect(content).not.toContain("max_turns")
+        // The child-only search extension is loaded, not assumed: a foreground
+        // child never inherits the parent's ambient extensions, so this line is
+        // the only thing that registers `code`/`web` there.
+        expect(content).toContain(
+          "subagentOnlyExtensions: ../child-extensions/gh-router-search/index.ts",
+        )
+        expect(content).toMatch(/^tools: .*\bcode, web$/m)
       }
     })
   }
@@ -222,7 +229,7 @@ describe("pi native agent files (pi-subagents contract)", () => {
     // No `subagent` TOOL, which is what a grant would require. The body may
     // still mention subagents to say there is no advisor one — that sentence is
     // the point of the change, so this asserts the tools line, not the word.
-    expect(cheapestReviewer).toContain("tools: read, grep, find, ls, watchdog_diff\n")
+    expect(cheapestReviewer).toMatch(/^tools: read, grep, find, ls, watchdog_diff, code, web$/m)
     expect(cheapestReviewer).not.toContain("watchdog_diff, subagent")
     expect(cheapestReviewer).toContain("at most 5 advisor calls")
     // Nothing else delegates.
@@ -284,7 +291,9 @@ describe("pi native agent files (pi-subagents contract)", () => {
       }
       // ...which restores Explore to pure read-only (the write grant existed
       // only for the reverted bindings — observed failure otherwise).
-      expect(files["agents/explore.md"]!).toContain("tools: read, grep, find, ls, bash")
+      expect(files["agents/explore.md"]!).toMatch(
+        /^tools: read, grep, find, ls, bash, code, web$/m,
+      )
       expect(files["agents/explore.md"]!).not.toContain("async:")
       expect(files["agents/explore.md"]!).toContain("Never modify files.")
     }

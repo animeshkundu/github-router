@@ -703,16 +703,19 @@ describe("pi digest: batch independent calls and bound slow ones", () => {
   })
 
   test("the reviewer subagent is told to search and batch but never to bound a shell", () => {
-    // Pi's reviewer `tools:` line is `read, grep, find, ls, watchdog_diff` (no
-    // bash), so a `timeout` instruction would be a dead pointer in its own
-    // prompt. Its Claude Code sibling DOES hold Bash and gets all three rules,
-    // which is why this asymmetry is Pi-only and worth pinning: a future
-    // consistency edit that spreads `boundsSteer` to every role would pass
-    // every presence assertion and reintroduce the dead pointer silently.
+    // Pi's reviewer `tools:` line is `read, grep, find, ls, watchdog_diff` plus
+    // the search grant (no bash), so a `timeout` instruction would be a dead
+    // pointer in its own prompt. Its Claude Code sibling DOES hold Bash and
+    // gets all three rules, which is why this asymmetry is Pi-only and worth
+    // pinning: a future consistency edit that spreads `boundsSteer` to every
+    // role would pass every presence assertion and reintroduce the dead pointer
+    // silently.
     for (const profileId of ["cheapest", "local"] as const) {
       const files = buildPiAgentFiles(profileId)
       const reviewer = files["agents/reviewer.md"]!
-      expect(reviewer).toContain("never shell out to `grep -r`")
+      // `code`-first, with `rg` kept for what ranking cannot answer.
+      expect(reviewer).toContain("Search `code` first, before reading broadly")
+      expect(reviewer).toContain("Always use `rg` over `grep`")
       expect(reviewer).toContain("Batch independent searches")
       expect(reviewer).not.toContain("Pass `bash` a `timeout`")
       // The two roles that do hold a shell get the bound.

@@ -7,6 +7,7 @@ import { profileDescriptor } from "./launch-profile"
 import { LOCAL_CONSULT_MODELS } from "./local-consult-models"
 import { LOCAL_PROFILE_TIER_MODELS } from "./local-profile-contract"
 import { piConsultToolName } from "./pi-tool-name"
+import { PI_SEARCH_EXTENSION_AGENT_REF } from "./pi-search-tools"
 import { LAUNCH_SECRET_HEADER } from "./messages-identity-preflight"
 import {
   balancedContractFor,
@@ -1699,9 +1700,23 @@ function roleDescription(
  * - `inheritProjectContext: true` keeps bridged repo rules (AGENTS.md)
  *   visible to children; `defaultContext: fresh` pins the cold-start
  *   contract explicitly instead of relying on implicit fallback.
+ * - Every file carries `code` and `web` in `tools:` plus a
+ *   `subagentOnlyExtensions` line pointing at
+ *   `<mirror>/child-extensions/gh-router-search/index.ts` (`pi-search-tools.ts`).
+ *   The MCP `mcp:` selector would be the obvious grant and is BROKEN on Pi
+ *   1.10 (see that module's header for the full trace); the extension
+ *   registers the same two names synchronously at load instead. The
+ *   `subagentOnlyExtensions` line is not optional: a FOREGROUND child is an
+ *   in-process session and never loads the parent's ambient extensions, so
+ *   without it `async: false` launches would fail their own allowlist check.
+ * - The `code`/`web` grant is gated on the profile publishing the `search`
+ *   group (`profileDescriptor(profileId).allowedGroups`). A frontmatter that
+ *   names a tool the launch never publishes is a dead pointer: the child would
+ *   call it and get an HTTP 404 from the proxy's `/mcp/search`.
  */
 export function buildPiAgentFiles(
   profileId: PiProfileId,
+  opts: { searchTools?: boolean } = {},
 ): Record<string, string> {
   const files: Record<string, string> = {}
   // Whether this profile can reach the advisor MCP tool. Read once here so the
@@ -1712,6 +1727,18 @@ export function buildPiAgentFiles(
   // Same predicate as the digest's `gatheringSteer`: the four profiles whose
   // leads gather for themselves, plus the subagents that gather for them.
   const gatheringSteer = isCheapestFamily(profileId) || isLocalFamily(profileId)
+  // The search grant follows the launch's published groups, not a literal. A
+  // profile whose `allowedGroups` omits `search` never writes an
+  // `mcp.json` entry for it, so listing `code`/`web` would hand the child two
+  // names whose every call answers 404. `searchTools: false` is the launch-side
+  // veto (`--no-peers` publishes nothing at all). `undefined` means "no
+  // allow-list, every group" — the same reading `resolvePiSurfaces` gives it
+  // (`if (allowed && !allowed.has(group)) return`), so a future profile that
+  // omits the set cannot silently lose a grant its own MCP writer publishes.
+  const profileGroups = profileDescriptor(profileId).allowedGroups
+  const searchTools =
+    opts.searchTools !== false
+    && (profileGroups === undefined || profileGroups.has("search"))
   for (const role of piNativeRoles(profileId)) {
     const isImplementer = role.name === "General-Purpose"
     const isReviewer = role.name === "reviewer"
@@ -1737,13 +1764,16 @@ export function buildPiAgentFiles(
     // roster target left, so the `subagent` tool would be inert — and an inert
     // tool in an allowlist is an invitation to waste a turn.
     const reviewerDelegates = isBalancedFamily(profileId)
-    const tools = isImplementer
+    const baseTools = isImplementer
       ? "read, grep, find, ls, bash, edit, write, subagent, contact_supervisor"
       : isReviewer
         ? reviewerDelegates
           ? "read, grep, find, ls, watchdog_diff, subagent"
           : "read, grep, find, ls, watchdog_diff"
         : "read, grep, find, ls, bash";
+    // Appended last so the builtin-shaped prefix stays readable and a diff of
+    // the search grant is one line in every file.
+    const tools = searchTools ? `${baseTools}, code, web` : baseTools;
     const lines = [
       "---",
       `name: ${role.name}`,
@@ -1760,6 +1790,13 @@ export function buildPiAgentFiles(
       "inheritProjectContext: true",
       "defaultContext: fresh",
     ];
+    if (searchTools) {
+      // Child-only: the extension lives outside `<mirror>/extensions/` so Pi
+      // does not auto-discover it into the parent session, and this line is the
+      // only thing that loads it. Relative, resolved against `agents/` by
+      // pi-subagents (`resolveAgentRelativeExtensionPaths`).
+      lines.push(`subagentOnlyExtensions: ${PI_SEARCH_EXTENSION_AGENT_REF}`);
+    }
     if (role.name === "Explore") {
       // `scout` alias absorbs habitual builtin invocations (the builtin is
       // disabled in settings). Handoff is inline prose: the lead pastes
@@ -1797,15 +1834,23 @@ export function buildPiAgentFiles(
     // Gathering steer for the leads that gather, plus the three subagents that
     // gather for them on those profiles. `gatheringSteer` mirrors the digest's
     // gate so a profile does not get the ordering in one surface and not the
-    // other. Every line here is a fact about this harness: `grep` is ripgrep
-    // (`dist/core/tools/grep.js` passes `--hidden` but keeps `.gitignore`), the
-    // parallel executor has no semaphore, and `bash`/`powershell` default to no
-    // timeout. The reviewer gets the search line alone: it holds no shell
-    // grant, so a `timeout` instruction would be a dead pointer.
+    // other. Every line here is a fact about this harness: the parallel executor
+    // has no semaphore, and `bash`/`powershell` default to no timeout. The
+    // ordering steer is `code`-FIRST when the search grant is present, because
+    // these roles now hold the router's own search tool; `rg` stays as the
+    // fallback for what ranking cannot answer. Without the grant the steer says
+    // nothing about `code` — a dead pointer in a child's own prompt is exactly
+    // what the tools line is supposed to prevent.
     const gatherSteer = gatheringSteer
-      ? [
-          "`grep` runs ripgrep and `find` walks the tree; always use `rg` over `grep`. Narrow `path`/`glob` before you read, and never shell out to `grep -r`.",
-        ]
+      ? searchTools
+        ? [
+            "Search `code` first, before reading broadly: semantic mode for intent, `lexical`/`exact` for a symbol, file, error, route, flag, or config key; `source`/`notice` say which engine answered, and a `lexical-fallback` means semantic did not run, not that the symbol is absent.",
+            "Take what ranking cannot answer to `rg`: every occurrence, an exact token, a regex, a filename. Always use `rg` over `grep`.",
+            "Reach for `web` only for external facts — API documentation, an unfamiliar error, upstream issues, release notes — never for this repository.",
+          ]
+        : [
+            "Always use `rg` over `grep`, and narrow the path or glob before you read.",
+          ]
       : []
     const batchSteer = gatheringSteer
       ? ["Batch independent searches and reads into one turn; they run concurrently."]

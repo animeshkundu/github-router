@@ -252,17 +252,40 @@ Resolution of the long-standing `tooltype_web_search_20250305` "inconclusive" ro
   ```json
   {"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}
   ```
-- Response shape (stable across 3 distinct queries, 2026-05-14):
-  ```json
-  {
-    "type": "...",
-    "text": {"value": "<markdown body with citation refs>", "annotations": [...]},
-    "annotations": [...],            // duplicate of text.annotations at top level
-    "bing_searches": [{"text": "...", "url": "..."}]
-  }
-  ```
-  Each `annotations[i]`: `{end_index, start_index, text, url_citation: {title, url}}`.
-- The proxy's Zod schema (`src/services/copilot/web-search.ts:InnerSchema`) reads only `text.value` and `text.annotations[i].url_citation` — extra top-level `type`, top-level `annotations`, and the `bing_searches[i]` inner shape are silently stripped/ignored. **No drift observed since the May 8 fix** (when the inner shape changed and the schema was relaxed to make `annotations` `.nullable().optional()`).
+- Response shape — **it changed, and the current one is not the one this table was
+  originally written against.** Two arms are accepted (`parseInnerWebSearch` in
+  `src/services/copilot/web-search.ts`), legacy first:
+  1. *Legacy* (2026-05-14, `LegacyInnerSchema`): a grounded answer with citation
+     annotations —
+     ```json
+     {
+       "type": "...",
+       "text": {"value": "<markdown body with citation refs>", "annotations": [...]},
+       "annotations": [...],            // duplicate of text.annotations at top level
+       "bing_searches": [{"text": "...", "url": "..."}]
+     }
+     ```
+     Each `annotations[i]`: `{end_index, start_index, text, url_citation: {title, url}}`.
+  2. *Current* (observed 2026-12-13, `SearchGroupsInnerSchema`): raw ranking
+     output, no prose answer at all —
+     ```json
+     { "search_result_groups": [ { "search_result_type": "webResults",
+         "items": [ { "index", "title", "url", "snippets": ["…"],
+                      "semantic_document", "last_updated_date", "crawled_at",
+                      "language", "raw_data", "safety_signal" } ] } ],
+       "error_message": null, "no_results_message": null, "cached": false }
+     ```
+     `items` is required per group but every item field is optional: rows are
+     parsed for display, not against a contract we own. A row carrying neither a
+     URL nor a snippet is counted as unreadable, and a response whose rows are
+     ALL unreadable throws instead of rendering `N. (untitled result)`
+     placeholders — a nested rename must not read as "no results".
+- Both arms render into the same `{content, references}` pair every consumer
+  already reads. Keeping the legacy arm costs one `safeParse` and means a flip
+  back cannot re-break the tool. The failure mode this guards is invisible by
+  construction: every caller catches `searchWeb` errors and continues without
+  results, so the two "neither arm matched" and "rows carried no fields"
+  messages are the only operator signal, and both name the failing schemas.
 
 
 

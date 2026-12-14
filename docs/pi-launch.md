@@ -170,7 +170,12 @@ also the ones that load the parent's ambient extensions (Pi core tools
 `tools` allowlist no longer costs a child its core tools — pi-subagents 0.88.0
 stopped treating core tools as missing extension tools. Foreground is now a
 per-call choice: pass `async: false` when the parent must block on this launch,
-or set `subagents.asyncByDefault: false` host-wide. Installed `pi-subagents`
+or set `subagents.asyncByDefault: false` host-wide. Every agent also lists
+`code` and `web` and carries `subagentOnlyExtensions:
+../child-extensions/gh-router-search/index.ts`, which is what makes the router's
+own search tools exist in a FOREGROUND child too — an in-process child loads no
+ambient extension, so the frontmatter line is its only provider (see the search
+note in §Tool choice above). Installed `pi-subagents`
 0.90.0 removed the old `max_turns` frontmatter knob, which is one more reason
 the consults are MCP tools: a tool call is one dispatch by construction, while
 a subagent would be bounded by the session and not by a turn budget.
@@ -415,7 +420,10 @@ Pi allows `--no-peers`. Do not "fix" this back into parity.
   Guidance lives in skills (`gh-oracle`, `gh-search-first`, `gh-delegate`)
   and the `/review` and `/parallel-review` prompts, all pointing at those MCP
   tool names. `gh-oracle` steers consults to `mcp__gh_router_peers__oracle`;
-  there is no subagent fallback to point at.
+  there is no subagent fallback to point at. The one exception is the
+  child-only `child-extensions/gh-router-search/` package, which registers
+  model-facing `code`/`web` — children only, because the `mcp:` grant path
+  that would reach the same servers is broken on Pi 1.10 (see §Tool choice).
 - **Per-prompt brief, full `UserPromptSubmit` parity.** The extension
   registers a `before_agent_start` handler that relays the user's prompt to a
   hook-only MCP tool, `prompt_brief` (group `search`, hook-nonce
@@ -552,6 +560,36 @@ Pi allows `--no-peers`. Do not "fix" this back into parity.
   concludes the index is broken and retries. The rewrite lives in the line
   rather than the tool description because a description is read once at
   roster time while the digest is read every turn.
+
+  **The same tools reach the subagents, as real tools.** `Explore`,
+  `General-Purpose` and `reviewer` get `code` and `web` in their `tools:`
+  allowlist, plus `subagentOnlyExtensions:
+  ../child-extensions/gh-router-search/index.ts`. The obvious grant — the MCP
+  selector (`mcp:gh-router-search/code`) — is broken on Pi 1.10 and unmerged
+  upstream: `pi-subagents` probes whether the selected servers registered by
+  firing a `codemode` call and reading `reachesTools()`, and Pi 1.10 changed
+  that to return `[]` (codemode now waits on `getPendingNamespaces` itself),
+  so the probe waits for nothing and fails the launch while the server is
+  still connecting. Listing the native `mcp__gh_router_search__*` names fails
+  differently (no selector ⇒ no `builtin:mcp` in the child at all), and
+  `toolExposure: "direct"` in the mirror `mcp.json` does not beat the race.
+  What works is a generated extension that registers plain `code`/`web` and
+  forwards each call over the launch's authenticated hook channel to
+  `/mcp/search`; an extension tool registers synchronously at load, so nothing
+  races a TCP connect, and it keeps working once the upstream bug is fixed.
+
+  Two placement rules make that safe. The package is written to
+  `<mirror>/child-extensions/`, **not** `<mirror>/extensions/`, because Pi
+  auto-discovers every `<agent dir>/extensions/<name>/index.ts` into the
+  PARENT session — that would put a second `code`/`web` next to the native MCP
+  tools the lead already has. And the `subagentOnlyExtensions` line is not
+  optional: a foreground child (`async: false`) is an in-process session that
+  never loads the parent's ambient extensions, so without it those launches
+  fail their own allowlist check. The grant follows the published `search`
+  group, so a profile whose allow-list withholds it gets neither the tools nor
+  the prose that names them. Child bodies say `code` first, keep `rg` for what
+  ranking cannot answer (every occurrence, an exact token, a regex, a
+  filename), and reserve `web` for external facts — never for this repository.
 
   **Batching and bounds, on the families whose lead gathers.** `cheapest`,
   `cheapest2`, `local`, and `local2` carry two more lines. `PI_PARALLEL_TOOL_LINE`
@@ -1069,6 +1107,10 @@ error paths are returned untouched.
 - `src/lib/pi-models-settings.ts` — pure builders (models/settings,
   agents, APPEND_SYSTEM digest, compaction derivation). Unit-tested in
   `tests/pi-models-settings.test.ts`.
+- `src/lib/pi-search-tools.ts` — the child-only `code`/`web` tools the
+  three subagent files grant (`child-extensions/gh-router-search/index.ts`
+  + the `subagentOnlyExtensions` ref). Unit-tested in
+  `tests/pi-search-tools.test.ts`.
 - `src/lib/pi-tier-windows.ts` — pinned tier thresholds, window
   derivation, price-drift guard. Unit-tested in
   `tests/pi-tier-windows.test.ts`.

@@ -10,6 +10,24 @@ The `/search` route fulfils web-search tool calls via Copilot's MCP (Model Conte
 
 Wire flow (in `src/services/copilot/web-search.ts`): `initialize` → capture `Mcp-Session-Id` → `notifications/initialized` → `tools/call` `{name:"web_search", arguments:{query}}` over SSE-framed JSON-RPC. The required `X-MCP-Toolsets: web_search` header is what makes the tool appear in `tools/list`; without it the default toolset omits `web_search`. Best-effort `DELETE /mcp` teardown closes the session.
 
+### The result payload has two shapes, and both are accepted
+
+The inner `text` block of that `tools/call` result is NOT a stable contract, and it changed once already: it used to be a grounded answer (`{type:"output_text", text:{value, annotations:[{url_citation}]}}`) and now it is raw ranking output —
+
+```json
+{ "search_result_groups": [ { "search_result_type": "webResults",
+    "items": [ { "title", "url", "snippets": ["…"], "crawled_at", "safety_signal", … } ] } ],
+  "error_message": null, "no_results_message": null, "cached": false }
+```
+
+`parseInnerWebSearch` tries the legacy arm first and the `search_result_groups` arm second, then renders the rows into the one `{content, references}` pair every consumer already reads (the `/search` route, the three prompt-injection paths, the worker `web_search` tool, and `/mcp`'s `web`). Keeping the legacy arm costs one `safeParse` and means the next flip back cannot re-break the tool.
+
+That redundancy is deliberate, because this failure mode is INVISIBLE: every caller catches `searchWeb` errors and continues without results, so a shape mismatch degraded `web` to "succeeds, contributes nothing" with a single `consola.warn`. Three properties keep it visible instead:
+
+- `search_result_groups` is required (nullable, but the key must be present) while everything under it is optional. Without that split, `{}` and any other unknown payload would parse and be reported as "no results" — the same silent-empty outcome. Requiring the identifying key keeps "upstream changed shape" distinguishable from "upstream found nothing".
+- `error_message` is thrown as an `HTTPError` rather than returned as an empty block, and `no_results_message` is passed through as the body when no rows came back.
+- The "neither arm matched" message names the schema failures for **both** arms, so the next operator sees which shape to update.
+
 This path is **model-agnostic** — the proxy fulfils the search out-of-band before forwarding the assistant's `tool_use` to the model. Works regardless of whether the user's enterprise has the `github_chat` policy enabled (the legacy `/github/chat/threads` wrapper required it; that entitlement silently flipped from Enabled-default to Disabled-default per the [Nov 4 2025 changelog](https://github.blog/changelog/2025-11-04-github-copilot-policy-update-for-unconfigured-policies/)).
 
 For OpenAI-shaped clients on GPT-5.x clients can also use `tools:[{type:"web_search_preview"}]` on `/v1/responses` directly — Copilot fulfils that natively without going through the proxy's MCP path. For Anthropic-shape `web_search_*` tools on `/v1/messages`, Copilot returns 400 "use of the web search tool is not supported"; the proxy strips them via the existing `injectWebSearchIfNeeded` path and substitutes MCP-fetched search context in the system prompt.

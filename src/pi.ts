@@ -45,6 +45,10 @@ import {
   buildPiSkills,
 } from "./lib/pi-extension"
 import {
+  PI_SEARCH_EXTENSION_PATH,
+  buildPiSearchExtensionSource,
+} from "./lib/pi-search-tools"
+import {
   applyCosmeticUserOverrides,
   buildPiAgentFiles,
   buildPiAppendSystem,
@@ -712,7 +716,29 @@ export const pi = defineCommand({
       // foreign `reviewer` or `/review` can never land on the router's copy,
       // and the reservation is against this launch's real output rather than
       // a stale mirror copy from the previous one.
-      const routerAgentFiles = peersEnabled ? buildPiAgentFiles(profileId) : {}
+      // `searchTools` mirrors the group list the MCP writer below publishes: a
+      // profile whose allow-list withholds `search` gets no `gh-router-search`
+      // server, so granting the child tools that call it would be a dead
+      // pointer. Peerless launches write no agent files at all.
+      const peerSearchPublished =
+        peersEnabled && surfaces.groups.some((entry) => entry.group === "search")
+      const routerAgentFiles = peerSearchPublished
+        ? buildPiAgentFiles(profileId, { searchTools: true })
+        : peersEnabled
+          ? buildPiAgentFiles(profileId, { searchTools: false })
+          : {}
+      if (peerSearchPublished) {
+        // Child-only search tools. Written OUTSIDE `extensions/` on purpose:
+        // Pi auto-discovers every `<agent dir>/extensions/<name>/index.ts` into
+        // the parent session, and this package must exist only for children
+        // (`subagentOnlyExtensions` is the one loader). See
+        // `src/lib/pi-search-tools.ts` for why the MCP selector path cannot do
+        // this job on Pi 1.10.
+        await writeTextFile(
+          path.join(mirror, PI_SEARCH_EXTENSION_PATH),
+          buildPiSearchExtensionSource({ semanticReady: surfaces.codeSearch }),
+        )
+      }
       const routerSkills = buildPiSkills({ profileId, peers: peersEnabled, swe: sweEnabled, search: searchEnabled })
       const routerPrompts = buildPiPrompts({ profileId, swe: sweEnabled, peers: peersEnabled })
       for (const [rel, content] of Object.entries(routerAgentFiles)) {
