@@ -30,7 +30,20 @@ const RpcSchema = z.object({
     .optional(),
 })
 
-const InnerSchema = z.object({
+/**
+ * The answer shape the MCP `web_search` tool originally returned: a grounded
+ * prose answer plus `url_citation` annotations.
+ *
+ * ACCEPTED, AND DISPATCHED ON PRESENCE. The server changed shape once already
+ * (see `SearchGroupsInnerSchema`), and the change was silent on every caller —
+ * each one catches `searchWeb` failures and continues without results, so a
+ * shape error degraded `web` to "works, returns nothing" with only a
+ * `consola.warn`. Keeping both shapes means the next upstream flip back cannot
+ * re-break the tool; `parseInnerWebSearch` picks between them by whether
+ * `search_result_groups` is an ARRAY, not by which schema happens to parse
+ * first, so a future union of the two cannot be silently half-read.
+ */
+const LegacyInnerSchema = z.object({
   text: z.object({
     value: z.string(),
     // Upstream sometimes returns `null` instead of an absent field for the
@@ -48,6 +61,56 @@ const InnerSchema = z.object({
       .optional(),
   }),
   bing_searches: z.array(z.unknown()).nullable().optional(),
+})
+
+/**
+ * One result row in the shape the MCP `web_search` tool returns NOW: raw
+ * ranking output instead of a grounded answer. Every field is optional because
+ * this is a third-party payload parsed for display, not a contract we own —
+ * requiring any one of them is how the previous shape took the whole tool down.
+ * `snippets` is an array of extracted passages, already markdown-ish and not
+ * unescaped by us.
+ */
+const SearchGroupItemSchema = z.object({
+  title: z.string().nullable().optional(),
+  url: z.string().nullable().optional(),
+  snippets: z.array(z.string()).nullable().optional(),
+})
+
+/**
+ * The CURRENT `web_search` inner payload, observed live against
+ * `api.githubcopilot.com/mcp`:
+ *
+ *   { search_result_groups: [{ search_result_type: "webResults", items: [...] }],
+ *     error_message: null, no_results_message: null, cached: false }
+ *
+ * There is no prose answer at all, so `searchWeb` renders the rows into the
+ * same `{content, references}` contract the legacy arm produces — every
+ * consumer (the `/search` route, the three injection paths, the worker
+ * `web_search` tool, the `/mcp` `web` tool) keeps reading one shape.
+ *
+ * `search_result_groups`, each group's `items`, and the KEY identifying the
+ * shape are all REQUIRED — each `.nullable().optional()` below the top level is
+ * a way for a nested rename to parse and be reported as "no results", which is
+ * the same silent-empty failure this whole branch exists to end. The live
+ * payload carries `items: []` (never null, never absent) when a group is empty,
+ * so an absent or null `items` is evidence of a shape change and is allowed to
+ * fail the arm. The trade-off is deliberate: a genuinely empty response that
+ * arrives as `search_result_groups: null` reports an error naming the shape
+ * instead of "no web results". A visible error an operator can act on beats a
+ * confident lie, and every caller's fallback is "continue without results"
+ * either way.
+ */
+const SearchGroupsInnerSchema = z.object({
+  search_result_groups: z.array(
+    z.object({
+      search_result_type: z.string().nullable().optional(),
+      items: z.array(SearchGroupItemSchema),
+    }),
+  ),
+  error_message: z.string().nullable().optional(),
+  no_results_message: z.string().nullable().optional(),
+  cached: z.boolean().nullable().optional(),
 })
 
 const MAX_SEARCHES_PER_SECOND = 3
@@ -121,6 +184,168 @@ async function postMcp(
       }),
     { signal, label: "web-search", attempts: retry ? 3 : 1 },
   )
+}
+
+/**
+ * A citation URL is dropped when it is a Bing redirect for the query itself:
+ * the same page is already above it in the list, and the URL carries the
+ * user's search terms to a third party. Matched case-insensitively on the
+ * substring both the legacy annotations and the current item list use.
+ */
+function isBingRedirect(url: string): boolean {
+  return url.toLowerCase().includes("bing.com/search")
+}
+
+/**
+ * A row is USABLE when it carries something a model can act on: a URL to visit
+ * or a passage to read. A row with neither is a shape we do not understand.
+ *
+ * Dropping such a row silently is how a renamed field becomes "no results":
+ * with `url`/`snippets` both optional, a payload whose `items` renamed `url` to
+ * `link` parses fine, renders `N. (untitled result)` placeholders, and reports
+ * an empty reference list. The caller cannot tell that from a genuine miss.
+ * `parseInnerWebSearch` therefore counts the rows it saw and refuses to answer
+ * "nothing found" when it saw rows it could not read.
+ */
+function isUsableRow(item: z.infer<typeof SearchGroupItemSchema>): boolean {
+  if (item.url?.trim()) return true
+  return (item.snippets ?? []).some((s) => s.trim().length > 0)
+}
+
+/**
+ * Render one search-result row as the plain text a model reads.
+ *
+ * The row is a RANKING hit, not an answer, so it is rendered as one: title,
+ * canonical URL, then the extracted passages verbatim. Blank lines separate
+ * rows because every consumer concatenates this into a prompt block whose
+ * only structure is what we put here.
+ */
+function formatSearchGroupItem(
+  item: z.infer<typeof SearchGroupItemSchema>,
+  index: number,
+): string {
+  const title = item.title?.trim()
+  const url = item.url?.trim()
+  const snippets = (item.snippets ?? [])
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0)
+  const lines = [title ? `${index}. ${title}` : `${index}. (untitled result)`]
+  if (url) lines.push(url)
+  if (snippets.length > 0) lines.push("", ...snippets)
+  return lines.join("\n")
+}
+
+/**
+ * Turn whichever inner payload the MCP `web_search` tool returned into the one
+ * `{content, references}` contract `searchWeb` has always exposed.
+ *
+ * Two shapes, dispatched by PRESENCE of `search_result_groups`, not by parse
+ * order. Order-dependence is a silent-misread hazard: `LegacyInnerSchema` only
+ * requires `text.value`, so a future payload carrying both a generated
+ * `text.value` AND ranked `search_result_groups` would be claimed by whichever
+ * arm ran first and return prose with `references: []` — the exact
+ * silent-empty failure this parser exists to end. `Array.isArray` (not `in` and
+ * not a truthiness check) means a payload that renames the field still falls to
+ * the legacy arm and still reports the renamed key by name.
+ *
+ * When NEITHER matches, the message names both schema failures in full, because
+ * that string is the only signal an operator gets: every caller catches the
+ * throw and continues without web results.
+ */
+function parseInnerWebSearch(
+  innerRaw: unknown,
+  callRes: Response,
+): WebSearchResult & { shape: "legacy" | "search-groups" } {
+  const legacy = LegacyInnerSchema.safeParse(innerRaw)
+  // A ranked payload ALSO carries `text` on some responses, so the presence of
+  // the groups array — not the success of the first arm — decides the shape.
+  const looksLikeGroups =
+    innerRaw !== null
+    && typeof innerRaw === "object"
+    && Array.isArray((innerRaw as { search_result_groups?: unknown }).search_result_groups)
+  if (legacy.success && !looksLikeGroups) {
+    const references: Array<{ title: string; url: string }> = []
+    for (const ann of legacy.data.text.annotations ?? []) {
+      const cite = ann.url_citation
+      if (cite && !isBingRedirect(cite.url)) {
+        references.push({ title: cite.title, url: cite.url })
+      }
+    }
+    return { content: legacy.data.text.value, references, shape: "legacy" }
+  }
+
+  const groups = SearchGroupsInnerSchema.safeParse(innerRaw)
+  if (!groups.success) {
+    const describe = (error: z.ZodError | undefined) =>
+      error === undefined
+        ? // The legacy arm matched but lost the dispatch to a groups-shaped
+          // payload that then failed its own schema. Say so, do not print
+          // "undefined" where an operator expects a reason.
+          "schema matched, but the payload was dispatched to the groups arm"
+        : error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")
+    throw new HTTPError(
+      `MCP web_search: inner content shape changed (legacy: ${describe(legacy.error)} | search_result_groups: ${describe(groups.error)})`,
+      callRes,
+    )
+  }
+
+  // A tool-level failure can ride a 200 with empty groups; surface the reason
+  // rather than an empty result block that reads like "no such page".
+  const upstreamError = groups.data.error_message?.trim()
+  if (upstreamError) {
+    throw new HTTPError(`MCP web_search: ${upstreamError}`, callRes)
+  }
+
+  const seen = new Set<string>()
+  const references: Array<{ title: string; url: string }> = []
+  const blocks: Array<string> = []
+  // Rows we could not read. A payload whose `items` renamed `url` to `link`
+  // parses and would render "N. (untitled result)" placeholders with an empty
+  // reference list — indistinguishable from a genuine miss once it reaches a
+  // prompt. Counted rather than dropped so the branch below can refuse.
+  let unreadableRows = 0
+  for (const group of groups.data.search_result_groups) {
+    for (const item of group.items) {
+      if (!isUsableRow(item)) {
+        unreadableRows += 1
+        continue
+      }
+      // Block numbers index the rendered rows, so they stay 1..n even when a
+      // row is dropped; the reference list is separately deduped by URL and is
+      // not index-aligned with them by design.
+      const url = item.url?.trim()
+      if (url && !isBingRedirect(url) && !seen.has(url)) {
+        seen.add(url)
+        references.push({ title: item.title?.trim() || url, url })
+      }
+      blocks.push(formatSearchGroupItem(item, blocks.length + 1))
+    }
+  }
+
+  if (unreadableRows > 0 && blocks.length === 0) {
+    throw new HTTPError(
+      `MCP web_search: ${unreadableRows} result row(s) carried no ` +
+        "title, url, or snippet — the item field names changed",
+      callRes,
+    )
+  }
+
+  if (blocks.length === 0) {
+    // `no_results_message` is the server explaining WHY (too recent, policy
+    // blocked, index miss). Passing it through beats inventing a generic line.
+    const noResults = groups.data.no_results_message?.trim()
+    return {
+      content: noResults || "No web results for this query.",
+      references: [],
+      shape: "search-groups",
+    }
+  }
+
+  return {
+    content: blocks.join("\n\n"),
+    references,
+    shape: "search-groups",
+  }
 }
 
 export async function searchWeb(
@@ -269,27 +494,11 @@ export async function searchWeb(
     // safeParse: a raw ZodError thrown here would bypass forwardError's
     // HTTPError check and surface as a generic 500 instead of an Anthropic
     // shape error. Wrap explicitly.
-    const innerParsed = InnerSchema.safeParse(innerRaw)
-    if (!innerParsed.success) {
-      throw new HTTPError(
-        `MCP web_search: inner content shape changed (${innerParsed.error.issues
-          .map((i) => `${i.path.join(".")}: ${i.message}`)
-          .join("; ")})`,
-        callRes,
-      )
-    }
-    const inner = innerParsed.data
-
-    const references: Array<{ title: string; url: string }> = []
-    for (const ann of inner.text.annotations ?? []) {
-      const cite = ann.url_citation
-      if (cite && !cite.url.toLowerCase().includes("bing.com/search")) {
-        references.push({ title: cite.title, url: cite.url })
-      }
-    }
-
-    consola.debug(`Web search returned ${references.length} references`)
-    return { content: inner.text.value, references }
+    const result = parseInnerWebSearch(innerRaw, callRes)
+    consola.debug(
+      `Web search returned ${result.references.length} references (${result.shape} shape)`,
+    )
+    return { content: result.content, references: result.references }
   } finally {
     if (sid) {
       // Best-effort session teardown — never throw. Wrap header construction

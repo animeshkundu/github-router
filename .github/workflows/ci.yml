@@ -32,14 +32,18 @@ jobs:
         # live in the unit suite, which is why macOS is here and not in
         # `node-compat`.
         #
-        # Single bun line as of 2026-09-24: the supported runtime is the
-        # latest stable 1.4.2. Recorded rather than deleted: `canary`
-        # (1.4.3+) was the gate while no 1.4.x was stable, and a bug
-        # reproducing solely on canary will now not be caught here; a
+        # Single bun line: the supported runtime is the latest stable, 1.4.5.
+        # A `1.4.x` floor is load-bearing, not incidental: 1.4.x ENFORCES
+        # `mock.module()` named-export completeness at load (a stub missing a
+        # named export throws `Export named X not found`), while 1.5.0-canary
+        # does not. Bumping this line to a 1.5 stable silently retires that
+        # guard, so re-check `tests/isolated/**` before crossing 1.5.
+        # Recorded rather than deleted: `canary` was the gate while no 1.4.x was
+        # stable, and a bug reproducing solely on canary is not caught here; a
         # streaming test once passed on canary/Windows and failed on
         # 1.3.14/ubuntu, because when bun's socket reaper fires is a
         # platform- and version-specific internal.
-        bun-version: ["1.4.2"]
+        bun-version: ["1.4.5"]
     runs-on: ${{ matrix.os }}
     # A hung job would otherwise sit on a runner for GitHub's 360-minute
     # default. The full suite is minutes, not hours, so this is a runaway
@@ -50,7 +54,7 @@ jobs:
     # a red tick for someone else's unreleased bug would erode the zero-red-CI
     # rule that makes a red tick mean something. That trade only works while a
     # stable lane is also running. With the matrix narrowed to the 1.4 line,
-    # `1.4.2` (latest stable) IS the supported runtime, so it must block
+    # `1.4.5` (latest stable) IS the supported runtime, so it must block
     # — leaving the old conditional in place would have made every
     # unit-suite job advisory and turned CI permanently green regardless
     # of failures.
@@ -146,7 +150,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.2"
+          bun-version: "1.4.5"
 
       - uses: actions/setup-node@v7
         with:

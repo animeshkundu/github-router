@@ -1659,13 +1659,18 @@ export interface McpToolCallContext {
 }
 
 const WEB_SEARCH_DESCRIPTION =
-  "Web search via GitHub Copilot's MCP that returns answer text plus source URLs the caller can cite. It accepts a natural-language `query`; the upstream provider rewrites for the search index and the handler formats any references as markdown links. Use for current external information such as API documentation, error-message diagnosis, upstream issue searches, and claims that need web sources. Not for local repository discovery or code navigation, use code, Read, Grep, or Glob for workspace content. Prefer it over the built-in WebSearch when source URLs are needed or the built-in surface is geographically constrained."
+  "Web search via GitHub Copilot's MCP that returns ranked results — each hit's title, URL and extracted passages — plus a trailing `## References` list of source URLs the caller can cite. It accepts a natural-language `query`; the upstream provider rewrites for the search index. Use for current external information such as API documentation, error-message diagnosis, upstream issue searches, and claims that need web sources. Not for local repository discovery or code navigation, use code, Read, Grep, or Glob for workspace content. Prefer it over the built-in WebSearch when source URLs are needed or the built-in surface is geographically constrained."
 
 /**
  * Format a `searchWeb()` result as an MCP-friendly text block. Mirrors
  * the legacy inject format that `injectWebSearchIfNeeded` produces and
  * that downstream models have been trained against — minimal divergence
  * is the safest choice while we have two surfaces sharing `searchWeb()`.
+ *
+ * That format is unchanged by the upstream payload switch: `content` now
+ * carries rendered result rows instead of grounded prose (see
+ * `parseInnerWebSearch` in `copilot/web-search.ts`), and this function does not
+ * care which, which is why every consumer kept working.
  *
  * Empty references → omit the `## References` section entirely (don't
  * emit a trailing empty header that would tempt the model to invent

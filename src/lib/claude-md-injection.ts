@@ -90,11 +90,10 @@ const MARKER_CLOSE = PEER_MARKER_CLOSE
  * dashes and does not mention any Claude / Anthropic attribution.
  */
 const STYLE_DIRECTIVE =
-  "Write concisely without losing detail. "
-  + "Use a natural human voice. "
-  + "Avoid em dashes. "
-  + "Do not attribute work to Claude, AI, LLM, or Anthropic anywhere "
-  + "(commits, PRs, issues, code, comments, docs)."
+  "Write concisely without losing detail, in a natural human voice. "
+  + "Use plain punctuation (commas, colons, parentheses) in place of em dashes, because they read as machine-written. "
+  + "Name the work itself rather than the assistant that did it: no Claude, AI, LLM, or Anthropic attribution "
+  + "anywhere (commits, PRs, issues, code, comments, docs)."
 
 /**
  * Operating-defaults directive injected at the TOP of the mirrored CLAUDE.md.
@@ -317,7 +316,7 @@ function buildNativeReachClauses(opts: NativeAgentAvailability): string {
         "`Explore` (Luna/high, cheap breadth) for discovery, dependency mapping, and convention tracking spanning more than a couple of files",
         "`General-Purpose` (Luna/max, the heavy execution tier) for mixed, iterative, or multi-step execution",
         "`reviewer` (Luna/max, the heavy verification tier) for independent adversarial verification, reproduction, and root-causing",
-      ]) + ". Delegate by value — cheap breadth to `Explore`, heavy execution to `General-Purpose`, verification to `reviewer`"
+      ]) + ". Delegate by value: cheap breadth to `Explore`, heavy execution to `General-Purpose`, verification to `reviewer`"
     }
     // Local: same three-role roster and the same split of duty as cheapest, but
     // the model labels are the local endpoint's OWN tier ids rather than Copilot
@@ -333,7 +332,7 @@ function buildNativeReachClauses(opts: NativeAgentAvailability): string {
         `\`Explore\` (${models.Explore} tier) for discovery, dependency mapping, and convention tracking spanning more than a couple of files`,
         `\`General-Purpose\` (${models["General-Purpose"]} tier) for mixed, iterative, or multi-step execution`,
         `\`reviewer\` (${models.reviewer} tier) for independent adversarial verification, reproduction, and root-causing`,
-      ]) + ". Delegate by value — wide breadth to `Explore`, execution to `General-Purpose`, verification to `reviewer`"
+      ]) + ". Delegate by value: wide breadth to `Explore`, execution to `General-Purpose`, verification to `reviewer`"
     }
     // Balanced: lead owns planning, implementation, verification by default —
     // only the reviewer is gated behind genuine need.
@@ -420,12 +419,12 @@ const OPERATING_DEFAULTS_TAIL =
   + "pays when the work is WIDE "
   + "(many files or sources to sweep) or SLOW, and you need only the "
   + "conclusion: the main thread is where you think with and respond to the "
-  + "user, and its context window is a finite shared resource. It does NOT pay "
-  + "merely because a sub-question is separable. A narrow, deep question whose "
+  + "user, and its context window is a finite shared resource. A separable "
+  + "sub-question is not reason enough: a narrow, deep question whose "
   + "whole value is file:line fidelity loses exactly that through a "
   + "summarization layer, and a sub-question you could answer in one command is "
-  + "cheaper done directly than paying a subagent's startup. Do trivial, "
-  + "surgical, and last-mile work yourself. A named teammate persists after it "
+  + "cheaper done directly than paying a subagent's startup. Keep trivial, "
+  + "surgical, and last-mile work with you. A named teammate persists after it "
   + "reports so you can send it follow-ups, and nothing reaps it for you: its idle "
   + "notice means available, not finished. Stop it once you are done with it.\n\n"
   + "Adversarial review. The peer critics (`codex_critic` and `codex_reviewer`, "
@@ -488,7 +487,7 @@ const OPERATING_DEFAULTS_TAIL =
  * so the always-resident copy does not duplicate this block every turn.
  */
 export const CHEAPEST_CONSULT_CONTRACT =
-  "Consulting `advisor` and `oracle` (a small budget — choose wisely): you have roughly 8-10 advisor calls for this session, and each costs real time and money, so spend them only where direction changes the outcome. Advisor and Oracle give you COUNSEL on HOW — and sometimes WHAT — to do: the shortest path, what to consider or look at, planning, strategy, and direction. They never replace evidence you can gather yourself: anything a search, read, build, test, or run can settle, settle it yourself — never spend a consult on it. Spend a consult on: (1) a pre-commit framing check, after you have oriented but before you lock an approach on a non-trivial task; (2) an unresolvable judgment call — conflicting evidence, or a stale-knowledge / high-consequence risk or severity call; (3) a pre-presentation framing check on the final plan. Do NOT spend one on routine progress, reassurance, completion ritual, or a moment that belongs to `reviewer` (verify/reproduce a change) or `oracle` (a self-contained technical/algorithmic/spec/architectural trade-off). Discriminator: session-trajectory / framing / momentum questions and how-to-approach go to `advisor`; self-contained technical/architectural trade-offs go to `oracle`; verification and reproduction go to `reviewer`; facts go to direct evidence. How to call: Sol reads a curated view of this session — the user's original ask, your most recent message text, and a bounded transcript that keeps your reasoning but truncates raw tool output — so before you call, write a short self-contained brief as your own message: the objective, your current job, what you verified / suspect is missing / ruled irrelevant, your confidence and what being wrong would cost, and one neutral question phrased with any competing hypotheses. Never paste raw tool output or ask it to \"review the whole thing\". State your confidence after you have committed to a position, not before, and weigh the reply against verified repository evidence — counsel is direction, not dictation, and you own the decision.\n\n"
+  "Consulting `advisor` and `oracle` (a small budget, choose wisely): you have roughly 8-10 advisor calls for this session, and each costs real time and money, so spend them only where direction changes the outcome. Advisor and Oracle give you COUNSEL on HOW, and sometimes on WHAT, to do: the shortest path, what to consider or look at, planning, strategy, and direction. Settle everything you can gather yourself, because a consultant asked to re-derive evidence you already hold returns a confident answer either way: anything a search, read, build, test, or run can settle, settle it yourself. Spend a consult on: (1) a pre-commit framing check, after you have oriented but before you lock an approach on a non-trivial task; (2) an unresolvable judgment call, such as conflicting evidence, or a stale-knowledge / high-consequence risk or severity call; (3) a pre-presentation framing check on the final plan. Routine progress, reassurance, and completion ritual belong in your own message, as does a moment `reviewer` already covers (verify or reproduce a change) or `oracle` already covers (a self-contained technical, algorithmic, spec, or architectural trade-off). Discriminator: session-trajectory, framing, and momentum questions go to `advisor`; self-contained technical or architectural trade-offs go to `oracle`; verification and reproduction go to `reviewer`; facts go to direct evidence. How to call: Sol reads a curated view of this session, so write a short self-contained brief as your own message: the objective, your current job, what you verified / suspect is missing / ruled irrelevant, your confidence and what being wrong would cost, and one neutral question phrased with any competing hypotheses. Never paste raw tool output or ask it to \"review the whole thing\". State your confidence after you have committed to a position, not before, and weigh the reply against verified repository evidence: counsel is direction, not dictation, and you own the decision.\n\n"
 
 /**
  * Short, always-resident pointer to the consult contract, injected into the
@@ -497,7 +496,7 @@ export const CHEAPEST_CONSULT_CONTRACT =
  * contract every turn; the full how-to lives in the mirrored CLAUDE.md.
  */
 export const CHEAPEST_CONSULT_CONTRACT_POINTER =
-  "Consulting `advisor`/`oracle` (small budget, ~8-10 calls — choose wisely): use them for how/what — shortest path, what to consider, planning, strategy, direction — never for anything a search, read, or run settles, nor for routine progress, reassurance, or completion ritual; do not spend one where `reviewer` (verification) or `oracle` (a self-contained technical trade-off) owns the moment. Full how-to (when to spend, the call brief, the discriminator) is in your CLAUDE.md project instructions.\n\n"
+  "Consulting `advisor`/`oracle` (small budget, ~8-10 calls, choose wisely): use them for how and what, meaning the shortest path, what to consider, planning, strategy, and direction; never for anything a search, read, or run settles, nor for routine progress, reassurance, or completion ritual; and never where `reviewer` (verification) or `oracle` (a self-contained technical trade-off) owns the moment. Full how-to (when to spend, the call brief, the discriminator) is in your CLAUDE.md project instructions.\n\n"
 
 /**
  * Transport sibling of `CHEAPEST_CONSULT_CONTRACT` for the local-consult
@@ -556,7 +555,7 @@ export const LOCAL_CONSULT_ADVISOR_CONTRACT = CHEAPEST_CONSULT_CONTRACT.replace(
  * policy cannot drift between the two front-ends.
  */
 export const FRESH_CONSULT_CONTRACT =
-  "Consulting `advisor` and `oracle` (a small budget — choose wisely): you have roughly 8-10 advisor calls for this session, and each costs real time and money, so spend them only where direction changes the outcome. Advisor and Oracle give you COUNSEL on HOW — and sometimes WHAT — to do: the shortest path, what to consider or look at, planning, strategy, and direction. They never replace evidence you can gather yourself: anything a search, read, build, test, or run can settle, settle it yourself — never spend a consult on it. Spend a consult on: (1) a pre-commit framing check, after you have oriented but before you lock an approach on a non-trivial task; (2) an unresolvable judgment call — conflicting evidence, or a stale-knowledge / high-consequence risk or severity call; (3) a pre-presentation framing check on the final plan. Do NOT spend one on routine progress, reassurance, completion ritual, or a moment that belongs to `reviewer` (verify/reproduce a change) or `oracle` (a self-contained technical/algorithmic/spec/architectural trade-off). Discriminator: session-trajectory / framing / momentum questions and how-to-approach go to `advisor`; self-contained technical/architectural trade-offs go to `oracle`; verification and reproduction go to `reviewer`; facts go to direct evidence. How to call: the harness appends a bounded transcript of this session to your `context` automatically, so write the brief that transcript cannot: the objective, your current job, what you verified / suspect is missing / ruled irrelevant, your confidence and what being wrong would cost, and one neutral question phrased with any competing hypotheses. Do not paste raw tool output or ask it to \"review the whole thing\" — it already has the transcript. State your confidence after you have committed to a position, not before, and weigh the reply against verified repository evidence — counsel is direction, not dictation, and you own the decision.\n\n"
+  "Consulting `advisor` and `oracle` (a small budget, choose wisely): you have roughly 8-10 advisor calls for this session, and each costs real time and money, so spend them only where direction changes the outcome. Advisor and Oracle give you COUNSEL on HOW, and sometimes on WHAT, to do: the shortest path, what to consider or look at, planning, strategy, and direction. Settle everything you can gather yourself, because a consultant asked to re-derive evidence you already hold returns a confident answer either way: anything a search, read, build, test, or run can settle, settle it yourself. Spend a consult on: (1) a pre-commit framing check, after you have oriented but before you lock an approach on a non-trivial task; (2) an unresolvable judgment call, such as conflicting evidence, or a stale-knowledge / high-consequence risk or severity call; (3) a pre-presentation framing check on the final plan. Routine progress, reassurance, and completion ritual belong in your own message, as does a moment `reviewer` already covers (verify or reproduce a change) or `oracle` already covers (a self-contained technical, algorithmic, spec, or architectural trade-off). Discriminator: session-trajectory, framing, and momentum questions go to `advisor`; self-contained technical or architectural trade-offs go to `oracle`; verification and reproduction go to `reviewer`; facts go to direct evidence. How to call: the harness appends a bounded transcript of this session to your `context` automatically, so write the brief that transcript cannot: the objective, your current job, what you verified / suspect is missing / ruled irrelevant, your confidence and what being wrong would cost, and one neutral question phrased with any competing hypotheses. Do not paste raw tool output or ask it to \"review the whole thing\", since it already has the transcript. State your confidence after you have committed to a position, not before, and weigh the reply against verified repository evidence: counsel is direction, not dictation, and you own the decision.\n\n"
 
 /**
  * Fresh-context sibling for a local-consult front-end.
@@ -580,6 +579,16 @@ export const FRESH_LOCAL_CONSULT_CONTRACT = FRESH_CONSULT_CONTRACT
   )
 
 /**
+ * Shared style rule for both front-ends' always-resident digests. A single
+ * static line, appended verbatim, so it never varies per turn and cannot
+ * break the prompt cache. The simplification half is bounded by an explicit
+ * truth constraint: shortening a sentence must not shorten the facts the
+ * reader needs to act on, a real risk, or an uncertainty.
+ */
+export const EXPLAIN_PLAINLY_LINE =
+  "- Explain things to the user concisely, in a warm, natural human voice: plain words, shortest honest sentence. Simplify the LANGUAGE, never the truth - facts they need to act on, real risks, and real uncertainty all survive in full, and when a detail cannot be simplified without misleading, keep the detail and simplify around it."
+
+/**
  * Oracle-only sibling of `CHEAPEST_CONSULT_CONTRACT` for a launch that carries
  * an Oracle but no Advisor: the `balanced` family, whose consultant ladder
  * exposes `oracle` alone.
@@ -590,7 +599,7 @@ export const FRESH_LOCAL_CONSULT_CONTRACT = FRESH_CONSULT_CONTRACT
  * contract's wording, and a launch that carries both keeps the original.
  */
 export const ORACLE_ONLY_CONSULT_CONTRACT =
-  "Consulting `oracle` (a small budget — choose wisely): you have roughly 8-10 oracle calls for this session, and each costs real time and money, so spend them only where direction changes the outcome. Oracle gives you COUNSEL on HOW — and sometimes WHAT — to do: the shortest path, what to consider or look at, planning, strategy, and direction. It never replaces evidence you can gather yourself: anything a search, read, build, test, or run can settle, settle it yourself — never spend a consult on it. Spend a consult on: (1) a pre-commit framing check, after you have oriented but before you lock an approach on a non-trivial task; (2) an unresolvable judgment call — conflicting evidence, or a stale-knowledge / high-consequence risk or severity call; (3) a pre-presentation framing check on the final plan. Do NOT spend one on routine progress, reassurance, completion ritual, or a moment that belongs to `reviewer` (verify/reproduce a change). Make the brief self-contained: Oracle reads only what you write, so state the objective, your current job, what you verified / suspect is missing / ruled irrelevant, your confidence and what being wrong would cost, and one neutral question phrased with any competing hypotheses. Never paste raw tool output or ask it to \"review the whole thing\". State your confidence after you have committed to a position, not before, and weigh the reply against verified repository evidence — counsel is direction, not dictation, and you own the decision.\n\n"
+  "Consulting `oracle` (a small budget, choose wisely): you have roughly 8-10 oracle calls for this session, and each costs real time and money, so spend them only where direction changes the outcome. Oracle gives you COUNSEL on HOW, and sometimes on WHAT, to do: the shortest path, what to consider or look at, planning, strategy, and direction. Settle everything you can gather yourself, because a consultant asked to re-derive evidence you already hold returns a confident answer either way: anything a search, read, build, test, or run can settle, settle it yourself. Spend a consult on: (1) a pre-commit framing check, after you have oriented but before you lock an approach on a non-trivial task; (2) an unresolvable judgment call, such as conflicting evidence, or a stale-knowledge / high-consequence risk or severity call; (3) a pre-presentation framing check on the final plan. Routine progress, reassurance, and completion ritual belong in your own message, as does a moment `reviewer` already covers (verify or reproduce a change). Make the brief self-contained, since Oracle reads only what you write: state the objective, your current job, what you verified / suspect is missing / ruled irrelevant, your confidence and what being wrong would cost, and one neutral question phrased with any competing hypotheses. Never paste raw tool output or ask it to \"review the whole thing\". State your confidence after you have committed to a position, not before, and weigh the reply against verified repository evidence: counsel is direction, not dictation, and you own the decision.\n\n"
 
 /**
  * The same contract for a launch whose Oracle-only consult leaves for the local
@@ -611,7 +620,7 @@ export const ORACLE_ONLY_LOCAL_CONSULT_CONTRACT =
 
 /** Short, always-resident pointer to `ORACLE_ONLY_CONSULT_CONTRACT`. */
 export const ORACLE_ONLY_CONSULT_CONTRACT_POINTER =
-  "Consulting `oracle` (small budget, ~8-10 calls — choose wisely): use it for how/what — shortest path, what to consider, planning, strategy, direction — never for anything a search, read, or run settles, nor for routine progress, reassurance, or completion ritual; do not spend one where `reviewer` owns the moment. Full how-to (when to spend, the call brief) is in your CLAUDE.md project instructions.\n\n"
+  "Consulting `oracle` (small budget, ~8-10 calls, choose wisely): use it for how and what, meaning the shortest path, what to consider, planning, strategy, and direction; never for anything a search, read, or run settles, nor for routine progress, reassurance, or completion ritual; and never where `reviewer` owns the moment. Full how-to (when to spend, the call brief) is in your CLAUDE.md project instructions.\n\n"
 
 /**
  * Contract for a launch that carries neither consultant.
@@ -664,11 +673,11 @@ export const DIRECT_EVIDENCE_CONTRACT_POINTER =
  * front-ends cannot share this sentence.
  */
 export const GATHERING_DIRECTIVE_CLAUSE =
-  "Search before you read: `code` ranks the workspace and returns a few files, so ask it first for symbols, filenames, errors, routes, flags, and config keys, and for intent where this launch serves a semantic backend (the search strategy below says which modes this one has), then use the `Grep` tool with a narrow `glob` or `path` for what ranking cannot answer: every occurrence, an exact token, a regex. Never shell out to `grep` or `rg`, because the `Grep` tool already runs ripgrep. Prefer several narrow searches to one broad sweep, and batch independent searches, reads, and subagent launches into one turn because they run concurrently; keep dependent calls and same-file edits in separate turns. Give a slow build, test, or install an explicit Bash `timeout`: at the default it moves to the background, so read the output file it names instead of re-running the command. "
+  "Search before you read: `code` ranks the workspace and returns a few files, so ask it first for symbols, filenames, errors, routes, flags, and config keys, and for intent where this launch serves a semantic backend (the search strategy below says which modes this one has). Then reach for the `Grep` tool with a narrow `glob` or `path` for what ranking cannot answer: every occurrence, an exact token, a regex. `Grep` already runs ripgrep, so it covers content search and the shell is free for the work the tools do not express. Prefer several narrow searches to one broad sweep, and batch independent searches, reads, and subagent launches into one turn because they run concurrently; keep dependent calls and same-file edits in separate turns. Give a slow build, test, or install an explicit Bash `timeout`: at the default it moves to the background, so read the output file it names instead of re-running the command. "
 
 /** Digest-sized condensation of {@link GATHERING_DIRECTIVE_CLAUSE}. */
 export const GATHERING_DIGEST_SENTENCE =
-  "Search `code` before reading broadly, then `Grep` with a narrow `glob` for exhaustive hits instead of shelling out; batch independent reads, searches, and subagent launches into one turn; give a slow command an explicit Bash `timeout` and read the background output instead of re-running it. "
+  "Search `code` before reading broadly, then use the `Grep` tool with a narrow `glob` for exhaustive hits, since it already runs ripgrep; batch independent reads, searches, and subagent launches into one turn; give a slow command an explicit Bash `timeout` and read the background output instead of re-running it. "
 
 /**
  * Subagent-prompt form of the gathering rule, for the Explore/General-Purpose
@@ -677,7 +686,7 @@ export const GATHERING_DIGEST_SENTENCE =
  * the delegation reasoning.
  */
 export const GATHERING_SUBAGENT_CLAUSE =
-  "Batch independent searches and reads in one turn, give slow commands an explicit Bash `timeout` and read the background output instead of re-running them, and never shell out to `grep`/`rg` because the `Grep` tool already runs ripgrep."
+  "Batch independent searches and reads in one turn, give slow commands an explicit Bash `timeout` and read the background output instead of re-running them, and use the `Grep` tool for search since it already runs ripgrep."
 
 /**
  * Build the operating-defaults directive for one launch, naming only the
@@ -706,6 +715,7 @@ export function buildOperatingDefaultsDirective(
       + " Brief each role with the desired outcome, relevant context, constraints, expected evidence, and verification. Use the roster as complementary capabilities, never as a required Explore → Plan → implement → review sequence. Avoid overlapping assignments and do not ask several models the same generic question. Synthesize results against the repository and executable checks: model agreement is not verification. Use one fresh-context peer only when a consequential judgment remains after direct checks; use the coordinator only when several distinct lenses could change the decision. Advisor is optional, non-binding counsel for one focused consequential uncertainty that evidence and the appropriate roles cannot settle; it has no approval or workflow authority, and a further consultation requires materially new or conflicting evidence."
       + artifactClause
       + pipelineClause
+      + `\n\n${EXPLAIN_PLAINLY_LINE}`
     )
   }
   if (isPinnedLaunchProfile(opts.profile)) {
@@ -792,8 +802,8 @@ export function buildOperatingDefaultsDirective(
     const searchGuidance = opts.bluebirdEnabled === true
       ? "Search strategy: use Bluebird `code` search in `lexical` mode for indexed keyword queries and `semantic` mode for intent/concept questions. Bluebird failures remain visible and never fall back locally; `exact`, `regex`, and `ast` stay on the local live tree. `Explore` subagents read the narrowed files and return file:line conclusions; " + subsetTail + " "
       : opts.semanticSearchAvailable === true
-        ? strategyOpener + "(1) " + lexicalLabel + " `code` search (mode:\"lexical\"/\"exact\", plus Grep/Glob) for symbols, filenames, errors, routes, flags, and config keys; (2) local ColBERT SEMANTIC `code` search for intent/concept questions where literal keywords may not appear, with lexical fallback while its index is unavailable; (3) `Explore` subagents read the narrowed files and return file:line conclusions — " + subsetTail + " "
-        : strategyOpener + lexicalLabel + " `code` search (mode:\"lexical\"/\"exact\", plus Grep/Glob) for symbols, filenames, errors, routes, flags, and config keys. `Explore` subagents read the narrowed files and return file:line conclusions — " + subsetTail + " "
+        ? strategyOpener + "(1) " + lexicalLabel + " `code` search (mode:\"lexical\"/\"exact\", plus Grep/Glob) for symbols, filenames, errors, routes, flags, and config keys; (2) local ColBERT SEMANTIC `code` search for intent and concept questions where literal keywords may not appear, with lexical fallback while its index is unavailable; (3) `Explore` subagents read the narrowed files and return file:line conclusions; " + subsetTail + " "
+        : strategyOpener + lexicalLabel + " `code` search (mode:\"lexical\"/\"exact\", plus Grep/Glob) for symbols, filenames, errors, routes, flags, and config keys. `Explore` subagents read the narrowed files and return file:line conclusions; " + subsetTail + " "
     if (opts.fastRuntimeAvailable === false) {
       return (
         "## Operating defaults (these layer with the user's explicit direction and the domain's own standards as addons, not replacements: follow all three together; on a direct conflict the user's direction wins, then the domain standard, then the default below)\n\n"
@@ -862,7 +872,7 @@ export function buildOperatingDefaultsDirective(
         // Every pinned profile except the balanced family carries an Advisor.
         + (hasAdvisor ? "; before presenting the final plan to the user, consult `advisor` once for a framing check. " : ". ")
         + disciplineOpener
-        + "verify by execution rather than memory; before a non-trivial task, write a short plan (steps, files involved, the check settling each step) and execute it; persist through tool failures with a rephrased attempt before asking the user; stop searching when further results stop changing the answer; tag claims verified, inferred, or unverified — never state that something passes, compiles, or is covered without observed output. "
+        + "verify by execution rather than memory; before a non-trivial task, write a short plan (steps, files involved, the check settling each step) and execute it; persist through tool failures with a rephrased attempt before asking the user; stop searching when further results stop changing the answer; tag claims verified, inferred, or unverified, and state that something passes, compiles, or is covered only after you have seen the output. "
         + GATHERING_DIRECTIVE_CLAUSE
         + "Delegation graph: the lead may invoke all three; `General-Purpose` may invoke `reviewer`; " + leadLeaf + " cannot invoke native subagents.\n\n"
         + (hasAdvisor
@@ -879,7 +889,7 @@ export function buildOperatingDefaultsDirective(
         + buildNativeReachClauses(opts)
         + ". Lead owns planning, implementation, and verification by default: in plan mode, produce the plan and acceptance criteria directly and do not edit files. "
         + "Phase pipeline (budget gather, budget execution, expensive verification). "
-        + "GATHER: narrow scope first with `code` (lexical, then semantic when available) and `web` search to rule out hypotheses — cheapest, always first. Delegate to `Explore` only when search is insufficient: launch one or more `Explore` subagents in parallel with scoped evidence questions and let them return file:line citations; read directly only the small subset you must touch to decide or edit. "
+        + "GATHER: narrow scope first with `code` (lexical, then semantic when available) and `web` search to rule out hypotheses, cheapest and always first. Delegate to `Explore` only when search is insufficient: launch one or more `Explore` subagents in parallel with scoped evidence questions and let them return file:line citations; read directly only the small subset you must touch to decide or edit. "
         + "PLAN: lead owns planning: sequence interfaces, invariants, and acceptance criteria directly. "
         + "EXECUTE: lead implements directly by default. Delegate to `General-Purpose` FREELY for multi-step work combining investigation, tool workflows, and code changes; brief with outcome, constraints, files in scope, and verification. "
         + "VERIFY: lead owns verification: run relevant build/tests, read the code, and reproduce before declaring done. Invoke `reviewer` ONLY when the change is genuinely behavior-changing, cross-boundary, or risk-sensitive; `reviewer` narrows scope with search first and may invoke `Explore` for targeted discovery. "
@@ -907,9 +917,9 @@ export function buildOperatingDefaultsDirective(
       ? (isCheaplocalProfile(opts.profile)
           ? "The lead and every native subagent run at a 200K context window"
           : "All roles run at a 200K context window")
-        + " — use targeted reads (search, Grep, Read specific files) over full file reads.\n\n"
+        + ". Use targeted reads (search, Grep, Read specific files) over full file reads.\n\n"
       : isCheap
-        ? "The lead runs at a 200K context window on `-m cheap` (1M on `-m cheap1m`) and every subagent runs at 200K — use targeted reads (search, Grep, Read specific files) over full file reads.\n\n"
+        ? "The lead runs at a 200K context window on `-m cheap` (1M on `-m cheap1m`) and every subagent runs at 200K, so use targeted reads (search, Grep, Read specific files) over full file reads.\n\n"
         : ""
 
     // Pipeline awareness is --swe-gated: without the flag the skill files are
@@ -937,10 +947,10 @@ export function buildOperatingDefaultsDirective(
       : "Consultation guidance: funnel unknowns cheapest-first. "
     const consultCostTail = isLocal
       ? "Prefer direct evidence over delegation when the question is narrow. "
-      : "Optimize for accuracy, intelligence, and correctness at the lowest cost — prefer direct evidence over delegation when the question is narrow. "
+      : "Optimize for accuracy, intelligence, and correctness at the lowest cost, and prefer direct evidence over delegation when the question is narrow. "
     const consultation = !hasAdvisor
       ? consultOpener
-        + "(1) `code` and `web` search narrow scope and rule out hypotheses — always first. (2) `Explore` subagents for targeted breadth only when search is insufficient. "
+        + "(1) `code` and `web` search narrow scope and rule out hypotheses, always first. (2) `Explore` subagents for targeted breadth only when search is insufficient. "
         + (hasOracle
           ? `\`mcp__${peersKey}__oracle\` is ${oracleDescriptor}, a second opinion for precise, self-contained architectural/spec trade-offs that search and \`Explore\` cannot settle; available to the lead; \`reviewer\` and other subagents cannot call Oracle. `
           : "")
@@ -959,6 +969,7 @@ export function buildOperatingDefaultsDirective(
       + `\`mcp__${searchKey}__web\` provides citable sources.${browserClause}${workerBrowseClause}${artifactClause}\n\n`
       + swePipelineClause
       + "Verify claims with concrete repository evidence and tests before declaring work done. User instructions outrank delegation triggers. Stop named teammates when finished."
+      + `\n\n${EXPLAIN_PLAINLY_LINE}`
     )
   }
   return (
@@ -970,6 +981,7 @@ export function buildOperatingDefaultsDirective(
     + "non-blocking runs; Task subagents for parallel work; peer critics for review. "
     + "That keeps your own "
     + OPERATING_DEFAULTS_TAIL
+    + `\n\n${EXPLAIN_PLAINLY_LINE}`
   )
 }
 
@@ -983,17 +995,16 @@ const STANDARD_OPERATING_DEFAULTS_DIGEST =
   "## Operating defaults (these layer with the user's direction and the domain's standards as addons: follow all three; on a direct conflict the user's direction wins, then the domain standard, then the default below)\n\n"
   + "Delegate when the work is WIDE (many files or sources to sweep) or SLOW and you need only the "
   + "conclusion, to protect the main thread's finite context and keep it free for reasoning and "
-  + "interacting with the user; prefer parallel delegation for independent work. Do NOT delegate "
-  + "merely because a sub-question is separable: a narrow, deep question whose value is file:line "
-  + "fidelity loses exactly that through a summarization layer, and one answerable in a single "
-  + "command is cheaper done directly. Do trivial, surgical, and last-mile work yourself. "
-  + "Stop a named teammate once you are done with it: it persists for follow-ups, its idle "
+  + "interacting with the user; run independent work in parallel. A narrow, deep question belongs "
+  + "with you: its whole value is file:line fidelity, which a summarization layer loses, and one "
+  + "command answers it cheaper than a subagent's startup. Trivial, surgical, and last-mile work is "
+  + "yours too. Stop a named teammate once you are done with it: it persists for follow-ups, its idle "
   + "notice means available rather than finished, and nothing reaps it for you.\n\n"
-  + "Verify, do not assert. Run the code, read the file, check the exit code. A claim in prose is "
-  + "worth nothing against state you did not check, and a check that cannot fail proves nothing. "
+  + "Verify by running it. Read the file, run the code, check the exit code: a claim in prose is "
+  + "worthless against state you did not check, and a check that cannot fail proves nothing. "
   + "Reproduce a bug end to end, the way a real user hits it, before fixing it. Fix a lint error, "
-  + "failing test, or flake the moment you see it, whoever introduced it, without letting it "
-  + "derail the task at hand. Prefer quality and long-term maintainability over development cost.\n\n"
+  + "failing test, or flake the moment you see it, whoever introduced it, folding it into the task at "
+  + "hand. Prefer quality and long-term maintainability over development cost.\n\n"
   + "Verification has a blind spot: a consequential recommendation, a design or trade-off call, or "
   + "a hard-to-reverse decision that still turns on judgment among plausible alternatives once the "
   + "direct evidence is in. That is where confabulation hides, so put it past a peer critic before "
@@ -1025,6 +1036,7 @@ export function buildOperatingDefaultsDigest(
       + " Give delegated workstreams non-overlapping scopes and state the outcome, constraints, evidence, and verification expected.\n\n"
       + digestPipelineSentence
       + "Synthesize and verify: run the code, inspect outputs, and check tests. Agent count and agreement are not evidence. Use a fresh-context peer only for consequential judgment that remains after direct checks, and use the coordinator only when several distinct lenses could change the decision. Advisor is optional, non-binding, primary-lead-only counsel for one focused consequential uncertainty; it is not an approval or completion gate."
+      + `\n\n${EXPLAIN_PLAINLY_LINE}`
     )
   }
   if (isPinnedLaunchProfile(opts.profile)) {
@@ -1142,9 +1154,9 @@ export function buildOperatingDefaultsDigest(
       ? (isCheaplocalProfile(opts.profile)
           ? "The lead and every native subagent run at a 200K context window"
           : "All roles run at a 200K context window")
-        + " — use targeted reads over full file reads.\n\n"
+        + ". Use targeted reads over full file reads.\n\n"
       : isCheap
-        ? "The lead runs at 200K on `-m cheap` (1M on `-m cheap1m`) and every subagent runs at 200K — use targeted reads over full file reads.\n\n"
+        ? "The lead runs at 200K on `-m cheap` (1M on `-m cheap1m`) and every subagent runs at 200K, so use targeted reads over full file reads.\n\n"
         : ""
     return (
       "## Operating defaults (these layer with the user's direction and the domain's standards as addons: follow all three; on a direct conflict the user's direction wins, then the domain standard, then the default below)\n\n"
@@ -1152,9 +1164,10 @@ export function buildOperatingDefaultsDigest(
       + digestPipelineSentence
       + digestWindowNote
       + consultationLadder
+      + `\n\n${EXPLAIN_PLAINLY_LINE}`
     )
   }
-  return STANDARD_OPERATING_DEFAULTS_DIGEST
+  return `${STANDARD_OPERATING_DEFAULTS_DIGEST}\n\n${EXPLAIN_PLAINLY_LINE}`
 }
 
 /**
@@ -1173,7 +1186,8 @@ export function buildOperatingDefaultsDigest(
  * the reasoning stay in the directive; the always-resident copy carries only
  * the trigger and the ritual exclusion.
  */
-export const OPERATING_DEFAULTS_DIGEST = STANDARD_OPERATING_DEFAULTS_DIGEST
+export const OPERATING_DEFAULTS_DIGEST =
+  `${STANDARD_OPERATING_DEFAULTS_DIGEST}\n\n${EXPLAIN_PLAINLY_LINE}`
 
 /**
  * Skip the helper if the user's `~/.claude/CLAUDE.md` (or, equivalently,

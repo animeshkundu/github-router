@@ -24,6 +24,7 @@ const {
   prependStyleDirectiveToMirroredClaudeMd,
   OPERATING_DEFAULTS_DIRECTIVE,
   OPERATING_DEFAULTS_DIGEST,
+  EXPLAIN_PLAINLY_LINE,
   buildOperatingDefaultsDirective,
   buildOperatingDefaultsDigest,
   GATHERING_DIGEST_SENTENCE,
@@ -571,7 +572,7 @@ test("style directive content is self-compliant — no em dashes, no Claude/AI/A
   expect(STYLE_DIRECTIVE).not.toContain("—") // em dash
   // U+2013 en dash also not used (the rule says "no em dashes" but
   // en dashes carry similar AI-output baggage; allow if absent here).
-  expect(STYLE_DIRECTIVE.toLowerCase()).toContain("avoid em dashes")
+  expect(STYLE_DIRECTIVE.toLowerCase()).toContain("in place of em dashes")
   expect(STYLE_DIRECTIVE.toLowerCase()).toContain("claude")
   expect(STYLE_DIRECTIVE.toLowerCase()).toContain("anthropic")
 })
@@ -605,7 +606,7 @@ test("operating-defaults directive: orchestrator posture + concrete excellence p
   // wrong. Assert both halves so the rule cannot decay back into "delegate
   // more".
   expect(d).toContain("WIDE")
-  expect(d).toContain("does NOT pay merely because a sub-question is separable")
+  expect(d).toContain("A separable sub-question is not reason enough")
   // Excellence principles remain specific without named-persona anchors.
   expect(low).toContain("radical simplicity")
   expect(low).toContain("first principles")
@@ -628,6 +629,30 @@ test("operating-defaults digest protects main-thread context for the user", () =
   expect(OPERATING_DEFAULTS_DIGEST).toContain(
     "protect the main thread's finite context and keep it free for reasoning and interacting with the user",
   )
+})
+
+test("the shared explain-plainly line rides the digest and every directive branch once", () => {
+  const count = (text: string) => text.split(EXPLAIN_PLAINLY_LINE).length - 1
+  expect(OPERATING_DEFAULTS_DIGEST.split(EXPLAIN_PLAINLY_LINE).length - 1).toBe(1)
+  for (const profile of [
+    undefined,
+    "standard",
+    "fast",
+    "cheap",
+    "cheap1m",
+    "cheapest",
+    "cheapest2",
+    "cheaplocal",
+    "balanced",
+    "balanced2",
+    "local",
+    "local2",
+    "max",
+  ] as const) {
+    const opts = profile === undefined ? {} : { profile }
+    expect(count(buildOperatingDefaultsDirective(opts))).toBe(1)
+    expect(count(buildOperatingDefaultsDigest(opts))).toBe(1)
+  }
 })
 
 // Both injection surfaces must carry the teammate-lifecycle rule, and they are
@@ -862,7 +887,7 @@ test("digest and directive complement rather than duplicate each other", () => {
 
   // The decision rules belong in the always-on surface.
   expect(digest).toContain("WIDE")
-  expect(digest).toContain("Verify, do not assert")
+  expect(digest).toContain("Verify by running it")
 
   // The roster is lookup material: named in CLAUDE.md, not paid for per turn.
   for (const agent of [
@@ -948,9 +973,12 @@ test("the gathering steer assigns both the ranked search and the exact-search to
   for (const surface of [GATHERING_DIRECTIVE_CLAUSE, GATHERING_DIGEST_SENTENCE]) {
     expect(surface).toContain("`code`")
     expect(surface).toContain("`Grep`")
-    // Shelling out is what the clause exists to stop: it costs a turn, skips
-    // the tool's own result limits, and duplicates a binary already on PATH.
-    expect(surface).toMatch(/Never shell out to `grep`|instead of shelling out/)
+    // The shell is what the clause steers AWAY from for content search: it
+    // costs a turn, skips the tool's own result limits, and duplicates a binary
+    // already on PATH. Stated as what the tool covers, with the reason, rather
+    // than as a ban: the guidance from every frontier lab is to name the
+    // behaviour you want and why.
+    expect(surface).toMatch(/already runs ripgrep/)
   }
   // Batching is stated on both surfaces, because it is the clause with the
   // largest measured effect (one round trip instead of N) and the one a
@@ -1191,8 +1219,10 @@ test("profile:'max' partitions policy from its resident roster and gated invento
   expect(snippet).toContain("mcp__decide__stand_in")
   expect(snippet).toContain("mcp__fleet__*")
   expect(snippet).toContain("artifact_*")
-  expect(Buffer.byteLength(`${digest}\n\n${summary}`)).toBeLessThanOrEqual(2_820)
-  expect(Buffer.byteLength(`${directive}\n\n${snippet}`)).toBeLessThanOrEqual(4_283)
+  // Both budgets gain 338 bytes (plus two newlines): the shared
+  // EXPLAIN_PLAINLY_LINE is appended to the max digest and directive too.
+  expect(Buffer.byteLength(`${digest}\n\n${summary}`)).toBeLessThanOrEqual(3_161)
+  expect(Buffer.byteLength(`${directive}\n\n${snippet}`)).toBeLessThanOrEqual(4_624)
   expect(`${digest}\n${directive}\n${summary}\n${snippet}`).not.toContain("—")
 })
 

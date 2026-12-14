@@ -543,7 +543,7 @@ describe("cheapest CLAUDE.md consult contract", () => {
     expect(directive).toContain("unresolvable judgment call")
     expect(directive).toContain("pre-presentation framing check")
     // Disqualifiers.
-    expect(directive).toContain("routine progress, reassurance, completion ritual")
+    expect(directive).toContain("Routine progress, reassurance, and completion ritual")
     // Discriminator.
     expect(directive).toContain("go to `advisor`")
     expect(directive).toContain("go to `oracle`")

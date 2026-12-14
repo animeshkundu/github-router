@@ -34,6 +34,7 @@ import { resolvePiSurfaces } from "~/lib/pi-mcp-config"
 import {
   CHEAPEST_CONSULT_CONTRACT,
   CHEAPEST_CONSULT_CONTRACT_POINTER,
+  EXPLAIN_PLAINLY_LINE,
   FRESH_CONSULT_CONTRACT,
   FRESH_LOCAL_CONSULT_CONTRACT,
 } from "~/lib/claude-md-injection"
@@ -138,7 +139,10 @@ describe("MCP one-shot advisor parity", () => {
     expect(digest).toContain("mcp__gh_router_peers__advisor")
     expect(digest).toContain("mcp__gh_router_peers__oracle")
     expect(digest).toContain(FRESH_LOCAL_CONSULT_CONTRACT.trimEnd())
-    expect(digest).toContain("Replace every credential, token, key, password")
+    // The redaction sentence rides ONCE: the digest-level push and the consult
+    // contract both used to carry it, which charged a per-turn surface for a
+    // verbatim duplicate. Counting is the only assertion that can see that.
+    expect(digest.split("Replace every credential").length - 1).toBe(1)
     expect(digest).not.toContain("each costs real time and money")
     expect(buildPiAgentFiles("local")["agents/reviewer.md"]).toContain(
       "mcp__gh_router_peers__advisor",
@@ -533,14 +537,14 @@ describe("pi digest: native tools first, shell when it is the better tool", () =
     }
   })
 
-  test("both halves are present — the steer is not a blanket shell ban", () => {
-    // The first half is the Claude-shaped "use the dedicated tool"; the second
-    // half keeps rg/jq/ast-grep/git/build available for the jobs those tools
-    // cannot express. Dropping either half makes the agent worse, so pin both.
-    expect(PI_TOOL_PREFERENCE_LINE).toContain("read/write/edit")
-    expect(PI_TOOL_PREFERENCE_LINE).toContain("grep/find/ls")
-    expect(PI_TOOL_PREFERENCE_LINE).toContain("always use rg over grep")
-    for (const tool of ["rg", "jq", "ast-grep", "git"]) {
+  test("both halves are present, and the steer is not a blanket shell ban", () => {
+    // The first half names the dedicated tools; the second half keeps
+    // jq/ast-grep/git/build available for the jobs those tools cannot express.
+    // Dropping either half makes the agent worse, so pin both.
+    expect(PI_TOOL_PREFERENCE_LINE).toContain("`read`/`write`/`edit`")
+    expect(PI_TOOL_PREFERENCE_LINE).toContain("`grep`/`find`/`ls`")
+    expect(PI_TOOL_PREFERENCE_LINE).toContain("already runs ripgrep")
+    for (const tool of ["jq", "ast-grep", "git"]) {
       expect(PI_TOOL_PREFERENCE_LINE).toContain(tool)
     }
   })
@@ -621,20 +625,20 @@ describe("pi digest: search order follows the code tool, not --search", () => {
     }
   })
 
-  test("both variants name tool_search and the engine label, and ban shell grep", () => {
+  test("both variants name tool_search and the engine label, and route exhaustive search to grep", () => {
     for (const line of [PI_SEARCH_ORDER_LINE, PI_SEARCH_ORDER_LEXICAL_LINE]) {
       // `code` is published with `exposure: "deferred"`, so naming it without
       // `tool_search` is a pointer at a tool the model cannot call yet.
       expect(line).toContain("tool_search")
       expect(line).toContain("source")
-      expect(line).toContain("rg")
-      expect(line).toContain("grep -r")
-      expect(line).toContain("Always use `rg` over `grep`")
+      // The dedicated `grep` tool runs ripgrep, so the fallback names it rather
+      // than the bare `rg` binary: same engine, harness approvals and diffing.
+      expect(line).toContain("the `grep` tool, which runs ripgrep")
       for (const job of ["every occurrence", "exact token", "regex", "filename"]) {
         expect(line).toContain(job)
       }
       // The ordering itself: the tool leads, the shell answers.
-      expect(line.indexOf("`code`")).toBeLessThan(line.indexOf("`rg`"))
+      expect(line.indexOf("`code`")).toBeLessThan(line.indexOf("`grep`"))
     }
   })
 
@@ -703,16 +707,19 @@ describe("pi digest: batch independent calls and bound slow ones", () => {
   })
 
   test("the reviewer subagent is told to search and batch but never to bound a shell", () => {
-    // Pi's reviewer `tools:` line is `read, grep, find, ls, watchdog_diff` (no
-    // bash), so a `timeout` instruction would be a dead pointer in its own
-    // prompt. Its Claude Code sibling DOES hold Bash and gets all three rules,
-    // which is why this asymmetry is Pi-only and worth pinning: a future
-    // consistency edit that spreads `boundsSteer` to every role would pass
-    // every presence assertion and reintroduce the dead pointer silently.
+    // Pi's reviewer `tools:` line is `read, grep, find, ls, watchdog_diff` plus
+    // the search grant (no bash), so a `timeout` instruction would be a dead
+    // pointer in its own prompt. Its Claude Code sibling DOES hold Bash and
+    // gets all three rules, which is why this asymmetry is Pi-only and worth
+    // pinning: a future consistency edit that spreads `boundsSteer` to every
+    // role would pass every presence assertion and reintroduce the dead pointer
+    // silently.
     for (const profileId of ["cheapest", "local"] as const) {
       const files = buildPiAgentFiles(profileId)
       const reviewer = files["agents/reviewer.md"]!
-      expect(reviewer).toContain("never shell out to `grep -r`")
+      // `code`-first, with `grep` kept for what ranking cannot answer.
+      expect(reviewer).toContain("Search `code` first, before reading broadly")
+      expect(reviewer).toContain("the `grep` tool, which runs ripgrep")
       expect(reviewer).toContain("Batch independent searches")
       expect(reviewer).not.toContain("Pass `bash` a `timeout`")
       // The two roles that do hold a shell get the bound.
@@ -756,6 +763,15 @@ describe("pi digest: batch independent calls and bound slow ones", () => {
     }
   })
 
+  test("the dispatch steer names the 3h default and the per-call override, gated to peers", () => {
+    const withPeers = buildPiAppendSystem("local", { peers: true })
+    expect(withPeers).toContain("timeoutMs")
+    expect(withPeers).toContain("3 hours")
+    const withoutPeers = buildPiAppendSystem("local", { peers: false })
+    expect(withoutPeers).not.toContain("timeoutMs")
+    expect(withoutPeers).not.toContain("3 hours")
+  })
+
   test("the bounds line names the tools that take a timeout and the no-default fact", () => {
     expect(PI_TOOL_TIMEOUT_LINE).toContain("`bash`")
     expect(PI_TOOL_TIMEOUT_LINE).toContain("`powershell`")
@@ -772,8 +788,23 @@ describe("pi digest: batch independent calls and bound slow ones", () => {
     // else crept in. Deliberately a DELTA against the same profile with the
     // option off, not a magic absolute: it catches an accidental extra line or
     // a run-away clause without pinning the whole digest's wording.
+    // Raised from 960 to 1300: the shared EXPLAIN_PLAINLY_LINE adds 338 bytes
+    // (plus its newline) to BOTH sides of this delta, so the old bound no
+    // longer describes the three option-gated lines it is meant to police.
+    // Later peers-gated additions (the subagent deadline line) land on both
+    // sides too and leave this delta alone, which is exactly why the bound
+    // stays put: raise it only when the codeTool-gated lines themselves grow.
     const stock = buildPiAppendSystem("local", { peers: true, codeTool: true, semanticReady: false })
     const before = buildPiAppendSystem("local", { peers: true })
-    expect(Buffer.byteLength(stock) - Buffer.byteLength(before)).toBeLessThanOrEqual(960)
+    expect(Buffer.byteLength(stock) - Buffer.byteLength(before)).toBeLessThanOrEqual(1300)
+  })
+
+  test("the shared explain-plainly line rides every profile exactly once, peers on or off", () => {
+    for (const profile of ["cheapest", "cheapest2", "balanced", "balanced2", "local", "local2"] as const) {
+      for (const peers of [true, false]) {
+        const digest = buildPiAppendSystem(profile, { peers })
+        expect(digest.split(EXPLAIN_PLAINLY_LINE).length - 1).toBe(1)
+      }
+    }
   })
 })

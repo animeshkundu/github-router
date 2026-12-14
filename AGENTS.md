@@ -15,7 +15,9 @@ A reverse proxy that exposes GitHub Copilot as OpenAI and Anthropic compatible A
 - **Lint & Fix staged files:**
   `bunx lint-staged`
 - **Test all:**
-   `bun test`
+   `bun run test` (builds, then runs BOTH lanes via `scripts/run-tests.ts`)
+- **Test fast lane only:**
+   `bun test` (lane 1: `bunfig.toml` sets `pathIgnorePatterns = ["tests/isolated/**"]`, so this silently skips the 77 isolated files)
 - **Test single file:**
    `bun test tests/create-chat-completions.test.ts`
 - **Typecheck:**
@@ -35,15 +37,15 @@ A reverse proxy that exposes GitHub Copilot as OpenAI and Anthropic compatible A
 - **Formatting:**
   Follows Prettier (with `prettier-plugin-packagejson`). Run `bun run lint` to auto-fix.
 - **Types:**
-  Strict TypeScript (`strict: true`). Avoid `any`; use explicit types and interfaces.
+  Strict TypeScript (`strict: true`). Prefer explicit types and interfaces over `any`.
 - **Naming:**
   Use `camelCase` for variables/functions, `PascalCase` for types/classes.
 - **Error Handling:**
-  Use explicit error classes (see `src/lib/error.ts`). Avoid silent failures.
+  Throw the explicit error classes in `src/lib/error.ts` so a failure names itself; a swallowed error costs more to debug than the throw costs to write.
 - **Unused:**
-  Unused imports/variables are errors (`noUnusedLocals`, `noUnusedParameters`).
+  Unused imports and variables are errors (`noUnusedLocals`, `noUnusedParameters`).
 - **Switches:**
-  No fallthrough in switch statements.
+  Every `case` ends in `break`, `return`, or a throw (`noFallthroughCasesInSwitch`).
 - **Modules:**
   Use ESNext modules, no CommonJS.
 - **Testing:**

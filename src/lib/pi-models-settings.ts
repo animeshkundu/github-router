@@ -1,4 +1,5 @@
 import {
+  EXPLAIN_PLAINLY_LINE,
   FRESH_CONSULT_CONTRACT,
   FRESH_LOCAL_CONSULT_CONTRACT,
 } from "./claude-md-injection"
@@ -7,6 +8,8 @@ import { profileDescriptor } from "./launch-profile"
 import { LOCAL_CONSULT_MODELS } from "./local-consult-models"
 import { LOCAL_PROFILE_TIER_MODELS } from "./local-profile-contract"
 import { piConsultToolName } from "./pi-tool-name"
+import { PI_SEARCH_EXTENSION_AGENT_REF } from "./pi-search-tools"
+import { PI_SUBAGENT_DEADLINE_FRONTMATTER } from "./pi-subagent-limits"
 import { LAUNCH_SECRET_HEADER } from "./messages-identity-preflight"
 import {
   balancedContractFor,
@@ -154,7 +157,7 @@ const PI_MIN_VERSION_NOTE = `Requires Pi >= ${PI_MIN_VERSION} and Node >= 22.19.
  * digest for keywords.
  */
 export const PI_TOOL_PREFERENCE_LINE =
-  "- Use the dedicated tools where they fit — read/write/edit for files and grep/find/ls for search — instead of shelling out to cat, sed, or python; always use rg over grep, and reach for jq, ast-grep, git, and the build/test commands whenever those are the better tool for the job."
+  "- Reach for the dedicated tool first: `read`/`write`/`edit` for files, `grep`/`find`/`ls` for search. They bring the harness's own approvals and diffs, and `grep` already runs ripgrep. Keep the shell for the work it does best: `jq` over JSON, `ast-grep` for structure, `git`, and the build and test commands."
 
 /**
  * The search-order steer, emitted whenever the `code` tool is in the roster.
@@ -182,12 +185,12 @@ export const PI_TOOL_PREFERENCE_LINE =
  * `notice`.
  */
 export const PI_SEARCH_ORDER_LINE =
-  "- Search `code` first, before reading broadly: load it with `tool_search`, then semantic mode for intent and `lexical`/`exact` for a symbol, file, error, route, flag, or config key. `source`/`notice` say which engine answered; `lexical-fallback` means semantic did not run, not that the symbol is absent. Take what ranking cannot answer to `rg`: every occurrence, an exact token, a regex, a filename. Always use `rg` over `grep`; never shell out to `grep -r`, and `rg -uu` is the only search that needs bash."
+  "- Search `code` first, before reading broadly: load it with `tool_search`, then ask it in `semantic` mode for intent and in `lexical`/`exact` mode for a symbol, file, error, route, flag, or config key. It ranks the whole tree and hands back a few files, which is how one call finds where something lives. `source`/`notice` say which engine answered, so a `lexical-fallback` means semantic did not run rather than that the symbol is absent. Take the questions ranking cannot answer to the `grep` tool, which runs ripgrep: every occurrence, an exact token, a regex, a filename. `rg -uu` is the only search that needs bash."
 
 /** The lexical-backend sibling of {@link PI_SEARCH_ORDER_LINE}, for a launch
  *  whose `code` tool answers without a semantic index. */
 export const PI_SEARCH_ORDER_LEXICAL_LINE =
-  "- Search `code` first, before reading broadly: load it with `tool_search`. Semantic is off on this launch (`--search` turns it on), so it answers lexically and a `lexical-fallback` source is the expected state, not a miss. Take what it cannot answer to `rg`: every occurrence, an exact token, a regex, a filename. Always use `rg` over `grep`; never shell out to `grep -r`."
+  "- Search `code` first, before reading broadly: load it with `tool_search`. This launch answers lexically, and `--search` adds the semantic index, so a `lexical-fallback` source is the expected state and the answer still stands. Take the questions ranking cannot answer to the `grep` tool, which runs ripgrep: every occurrence, an exact token, a regex, a filename."
 
 /**
  * The batching steer. Pi runs every tool call from one assistant message
@@ -205,7 +208,7 @@ export const PI_SEARCH_ORDER_LEXICAL_LINE =
  * batched at all.
  */
 export const PI_PARALLEL_TOOL_LINE =
-  "- Batch independent tool calls into one message: they run concurrently, so N reads, searches, or `ls` calls cost one round trip instead of N turns. The same economy applies inside a shell: chain independent commands into one `bash` call (`a && b` when `b` needs `a` to have succeeded, `a; b` when both should run regardless) instead of paying a call each. Keep dependent calls and two edits of the same file in separate turns."
+  "- Batch independent tool calls into one message: they run concurrently, so N reads, searches, or `ls` calls cost one round trip instead of N turns. The shell saves the same round trip one level down, so chain independent commands into one `bash` call (`a && b` when `b` needs `a` to have succeeded, `a; b` when both should run regardless). Keep dependent calls, and two edits of the same file, in separate turns."
 
 /**
  * The bounded-call steer. `timeout` is the ONLY per-call bound Pi exposes, and
@@ -219,7 +222,7 @@ export const PI_PARALLEL_TOOL_LINE =
  * returns, which is the outcome the digest wants.
  */
 export const PI_TOOL_TIMEOUT_LINE =
-  "- Pass `timeout` (seconds) to `bash` and `powershell`: neither has a default, and the process is killed at the bound rather than left running. Read an expired bound as a signal that the command was too broad: narrow it and re-issue, unless the work is genuinely long, in which case bound it past the expected run."
+  "- Pass `timeout` (seconds) to `bash` and `powershell`: neither has a default, and the process is killed at the bound instead of running on. An expired bound tells you the command was too broad, so narrow it and re-issue; when the work is genuinely long, set the bound past the expected run."
 
 /**
  * The Copilot-backed family contract for a Pi profile. `cheapest2` and
@@ -1699,9 +1702,28 @@ function roleDescription(
  * - `inheritProjectContext: true` keeps bridged repo rules (AGENTS.md)
  *   visible to children; `defaultContext: fresh` pins the cold-start
  *   contract explicitly instead of relying on implicit fallback.
+ * - Every file carries `code` and `web` in `tools:` plus a
+ *   `subagentOnlyExtensions` line pointing at
+ *   `<mirror>/child-extensions/gh-router-search/index.ts` (`pi-search-tools.ts`).
+ *   The MCP `mcp:` selector would be the obvious grant and is BROKEN on Pi
+ *   1.10 (see that module's header for the full trace); the extension
+ *   registers the same two names synchronously at load instead. The
+ *   `subagentOnlyExtensions` line is not optional: a FOREGROUND child is an
+ *   in-process session and never loads the parent's ambient extensions, so
+ *   without it `async: false` launches would fail their own allowlist check.
+ * - `semanticReady` picks the engine half of the child's ordering line, from
+ *   the same `surfaces.codeSearch` signal the digest's variant uses. A child
+ *   told to expect meaning-ranked search on a lexical-only launch reads its own
+ *   `lexical-fallback` as a miss; the lexical variant says the fallback is the
+ *   expected state.
+ * - The `code`/`web` grant is gated on the profile publishing the `search`
+ *   group (`profileDescriptor(profileId).allowedGroups`). A frontmatter that
+ *   names a tool the launch never publishes is a dead pointer: the child would
+ *   call it and get an HTTP 404 from the proxy's `/mcp/search`.
  */
 export function buildPiAgentFiles(
   profileId: PiProfileId,
+  opts: { searchTools?: boolean; semanticReady?: boolean } = {},
 ): Record<string, string> {
   const files: Record<string, string> = {}
   // Whether this profile can reach the advisor MCP tool. Read once here so the
@@ -1712,6 +1734,25 @@ export function buildPiAgentFiles(
   // Same predicate as the digest's `gatheringSteer`: the four profiles whose
   // leads gather for themselves, plus the subagents that gather for them.
   const gatheringSteer = isCheapestFamily(profileId) || isLocalFamily(profileId)
+  // The search grant follows the launch's published groups, not a literal. A
+  // profile whose `allowedGroups` omits `search` never writes an
+  // `mcp.json` entry for it, so listing `code`/`web` would hand the child two
+  // names whose every call answers 404. `searchTools: false` is the launch-side
+  // veto (`--no-peers` publishes nothing at all). `undefined` means "no
+  // allow-list, every group" — the same reading `resolvePiSurfaces` gives it
+  // (`if (allowed && !allowed.has(group)) return`), so a future profile that
+  // omits the set cannot silently lose a grant its own MCP writer publishes.
+  const profileGroups = profileDescriptor(profileId).allowedGroups
+  const searchTools =
+    opts.searchTools !== false
+    && (profileGroups === undefined || profileGroups.has("search"))
+  // Which engine will answer `code` in this child. Same signal, same reading as
+  // the digest's variant choice (`buildPiAppendSystem`: `semanticReady === true`
+  // selects `PI_SEARCH_ORDER_LINE`, everything else the lexical sibling), so the
+  // two surfaces cannot disagree about a launch. Unlike the digest there is no
+  // `tool_search` step to name: the extension registers `code` directly, so it
+  // is in the child's tool list from the first turn.
+  const semanticReady = searchTools && opts.semanticReady === true
   for (const role of piNativeRoles(profileId)) {
     const isImplementer = role.name === "General-Purpose"
     const isReviewer = role.name === "reviewer"
@@ -1737,13 +1778,16 @@ export function buildPiAgentFiles(
     // roster target left, so the `subagent` tool would be inert — and an inert
     // tool in an allowlist is an invitation to waste a turn.
     const reviewerDelegates = isBalancedFamily(profileId)
-    const tools = isImplementer
+    const baseTools = isImplementer
       ? "read, grep, find, ls, bash, edit, write, subagent, contact_supervisor"
       : isReviewer
         ? reviewerDelegates
           ? "read, grep, find, ls, watchdog_diff, subagent"
           : "read, grep, find, ls, watchdog_diff"
         : "read, grep, find, ls, bash";
+    // Appended last so the builtin-shaped prefix stays readable and a diff of
+    // the search grant is one line in every file.
+    const tools = searchTools ? `${baseTools}, code, web` : baseTools;
     const lines = [
       "---",
       `name: ${role.name}`,
@@ -1759,7 +1803,20 @@ export function buildPiAgentFiles(
       "systemPromptMode: replace",
       "inheritProjectContext: true",
       "defaultContext: fresh",
+      // Runner-children of an async composite read ONLY this value
+      // (`a.defaultTimeoutMs ?? DEFAULT_ASYNC_TIMEOUT_MS`), never the config
+      // file, so without it a chain/parallel/workflow child keeps the 30-minute
+      // built-in while its parent runs for 3 hours. The lead's per-call
+      // `timeoutMs` still wins over it in both directions.
+      PI_SUBAGENT_DEADLINE_FRONTMATTER,
     ];
+    if (searchTools) {
+      // Child-only: the extension lives outside `<mirror>/extensions/` so Pi
+      // does not auto-discover it into the parent session, and this line is the
+      // only thing that loads it. Relative, resolved against `agents/` by
+      // pi-subagents (`resolveAgentRelativeExtensionPaths`).
+      lines.push(`subagentOnlyExtensions: ${PI_SEARCH_EXTENSION_AGENT_REF}`);
+    }
     if (role.name === "Explore") {
       // `scout` alias absorbs habitual builtin invocations (the builtin is
       // disabled in settings). Handoff is inline prose: the lead pastes
@@ -1797,18 +1854,32 @@ export function buildPiAgentFiles(
     // Gathering steer for the leads that gather, plus the three subagents that
     // gather for them on those profiles. `gatheringSteer` mirrors the digest's
     // gate so a profile does not get the ordering in one surface and not the
-    // other. Every line here is a fact about this harness: `grep` is ripgrep
-    // (`dist/core/tools/grep.js` passes `--hidden` but keeps `.gitignore`), the
-    // parallel executor has no semaphore, and `bash`/`powershell` default to no
-    // timeout. The reviewer gets the search line alone: it holds no shell
-    // grant, so a `timeout` instruction would be a dead pointer.
+    // other. Every line here is a fact about this harness: the parallel executor
+    // has no semaphore, and `bash`/`powershell` default to no timeout. The
+    // ordering steer is `code`-FIRST when the search grant is present, because
+    // these roles now hold the router's own search tool; `rg` stays as the
+    // fallback for what ranking cannot answer. Without the grant the steer says
+    // nothing about `code` — a dead pointer in a child's own prompt is exactly
+    // what the tools line is supposed to prevent.
+    // The engine half of the ordering line is NOT unconditional: a child told
+    // "semantic mode for intent" on a lexical-only launch asks for concepts,
+    // gets a `lexical-fallback`, and reads the label as a miss. This is the same
+    // split the parent digest carries, driven by the same flag.
     const gatherSteer = gatheringSteer
-      ? [
-          "`grep` runs ripgrep and `find` walks the tree; always use `rg` over `grep`. Narrow `path`/`glob` before you read, and never shell out to `grep -r`.",
-        ]
+      ? searchTools
+        ? [
+            semanticReady
+              ? "Search `code` first, before reading broadly: ask it in `semantic` mode for intent and in `lexical`/`exact` mode for a symbol, file, error, route, flag, or config key. `source`/`notice` say which engine answered, so a `lexical-fallback` means semantic did not run rather than that the symbol is absent."
+              : "Search `code` first, before reading broadly. This launch answers lexically, so a `lexical-fallback` source is the expected state and the answer still stands; use `lexical`/`exact` mode for a symbol, file, error, route, flag, or config key.",
+            "Take the questions ranking cannot answer to the `grep` tool, which runs ripgrep: every occurrence, an exact token, a regex, a filename.",
+            "Reach for `web` for external facts: API documentation, an unfamiliar error, upstream issues, release notes. For this repository, `code` and `grep` are the better instruments.",
+          ]
+        : [
+            "Use the `grep` tool, which runs ripgrep, and narrow the path or glob before you read.",
+          ]
       : []
     const batchSteer = gatheringSteer
-      ? ["Batch independent searches and reads into one turn; they run concurrently."]
+      ? ["Batch independent searches and reads into one turn: they run concurrently."]
       : []
     // `timeout` is a `bash`/`powershell` parameter. Only roles that hold a shell
     // get it: the reviewer does not (`tools:` omits bash), so an instruction to
@@ -1818,34 +1889,34 @@ export function buildPiAgentFiles(
     // searches and reads.
     const boundsSteer = gatheringSteer
       ? [
-          "Pass `bash` a `timeout` (seconds) for anything that can hang: there is no default.",
-          "Chain independent commands into one `bash` call (`a && b` when `b` needs `a` to have succeeded, `a; b` when both should run regardless) rather than paying a call each.",
+          "Pass `bash` a `timeout` (seconds) for anything that can hang: there is no default, so the bound is yours to choose.",
+          "Chain independent commands into one `bash` call (`a && b` when `b` needs `a` to have succeeded, `a; b` when both should run regardless) and save a round trip.",
         ]
       : []
     if (role.name === "Explore") {
       lines.push(
-        "You are a read-only scout. Never modify files.",
-        "Use bash only for non-interactive inspection.",
+        "You are a read-only scout: inspection only, and no file changes.",
+        "Use bash for non-interactive inspection.",
         // Placed after the tool note and before "Search first, read second", so
         // the narrowing rule lands before the instruction to read.
         ...gatherSteer,
-        "Search first, read second: return the smallest sufficient evidence — entry points,",
-        "key types and functions, data flow, files likely to need changes, constraints and",
-        "open questions — with exact file paths and line ranges.",
+        "Search first, read second: return the smallest sufficient evidence, with exact",
+        "file paths and line ranges. That is entry points, key types and functions, data",
+        "flow, files likely to need changes, and the constraints and open questions you found.",
         ...batchSteer,
         ...boundsSteer,
       );
     } else if (isReviewer) {
       lines.push(
-        "You are a disciplined review subagent. Inspect the actual change; verify from code,",
-        "tests, and docs — never guess. Cover intent match, correctness and edge cases,",
-        "test coverage, side effects, and minimality.",
+        "You are a disciplined review subagent. Inspect the actual change and verify from code,",
+        "tests, and docs, so every finding rests on something you read. Cover intent match,",
+        "correctness and edge cases, test coverage, side effects, and minimality.",
         ...gatherSteer,
         ...batchSteer,
         "Report findings with file:line evidence ranked P0 (blocker) / P1 (should fix) / P2 (nit),",
         "ending with one of: Merge verdict: BLOCK, Merge verdict: OK, Merge verdict: OK with notes.",
-        "You have no shell: cite the test commands for the lead to run rather than executing them.",
-        "Do not rewrite code outside small, clearly-marked suggestions.",
+        "You have no shell, so cite the test commands for the lead to run.",
+        "Keep code rewrites to small, clearly-marked suggestions.",
       );
       if (advisorTool) {
         lines.push(
@@ -1858,23 +1929,23 @@ export function buildPiAgentFiles(
           ...(consultIsCurated(profileId)
             ? [
                 "consult that receives a bounded transcript of your session appended to",
-                "your `context` automatically — write the brief that transcript cannot.",
+                "your `context` automatically, so write the brief that transcript cannot.",
               ]
             : ["consult and sees only the brief you write."]),
-          "There is no advisor subagent to",
-          "launch: the tool is the only surface, so do not go looking for one.",
-          "You own the verdict; the advisor is counsel, never authority: it never",
+          "The tool is the only surface here, and it is the one to reach for;",
+          "no advisor subagent exists to launch.",
+          "You own the verdict; the advisor is counsel, never authority, so it never",
           "approves, vetoes, or decides for you.",
-          "Budget: at most 5 advisor calls per review. Spend them only on consequential",
+          "Budget: at most 5 advisor calls per review. Spend them on consequential",
           "uncertainty that code, builds, or tests cannot settle: a changed assumption,",
           "conflicting evidence, an approach that will not converge, or a severity call",
-          "with merge-blocking consequences. Never consult for routine verification,",
-          "progress narration, or completion ritual — run the check yourself. State the",
+          "with merge-blocking consequences. For routine verification, progress narration,",
+          "and completion ritual, run the check yourself. State the",
           "question, your evidence with file:line citations, the credible alternatives,",
           "and what evidence would change your verdict. If the advisor disagrees,",
           "evaluate on the merits: adopt what is right with a one-line reason, defend what you",
-          "verified with evidence, and record the disagreement in your report. Do not delegate",
-          "to any other agent.",
+          "verified with evidence, and record the disagreement in your report. This review is",
+          "yours to finish, so keep it to this agent.",
         );
       }
     } else {
@@ -1885,8 +1956,8 @@ export function buildPiAgentFiles(
         ...gatherSteer,
         ...batchSteer,
         ...boundsSteer,
-        "If the work reveals an unapproved decision you cannot safely resolve, stop and escalate",
-        "instead of guessing; never leave placeholders or TODOs.",
+        "When the work turns up an unapproved decision you cannot safely resolve, stop and escalate",
+        "rather than guess, and leave the code complete: no placeholders, no TODOs.",
         "Hand behavior-changing results to reviewer when asked; otherwise summarize the diff,",
         "validation, risks, and next step.",
       );
@@ -2022,7 +2093,7 @@ export function buildPiLaunchCard(opts: PiLaunchCardOpts): string {
  * guidance this launch does not have.
  */
 export const PI_CONTEXT_CONTRACT_LINE =
-  "- Your project instructions below come from `AGENTS.md` in this agent dir. Follow them and cite the rule when it changes a decision; do not restate them back to the user."
+  "- Your project instructions below come from `AGENTS.md` in this agent dir. Follow them, and cite the rule when it changes a decision. The user wrote them, so keep them out of your replies."
 
 /**
  * Short operating digest appended to APPEND_SYSTEM.md (prompt-cache-stable).
@@ -2066,8 +2137,9 @@ export function buildPiAppendSystem(
   const lines = [
     `# gh-router ${profileId} mode`,
     "",
-    `- Lead owns planning directly; there is no Plan subagent.`,
+    `- Plan directly: you own planning on this profile, and there is no separate Plan role to dispatch.`,
     PI_TOOL_PREFERENCE_LINE,
+    EXPLAIN_PLAINLY_LINE,
     ...(opts.codeTool === true
       ? [opts.semanticReady === true ? PI_SEARCH_ORDER_LINE : PI_SEARCH_ORDER_LEXICAL_LINE]
       : []),
@@ -2077,10 +2149,11 @@ export function buildPiAppendSystem(
   if (peers) {
     const oracle = piOracleEnabled(profileId)
     lines.push(
-      `- Delegate FREELY to Explore for discovery and General-Purpose for scoped work.`,
-      `- Call subagent directly (agent + task). Children run in the background by default, so fan out independent work in one turn and collect the results; pass \`async: false\` only when you must block on that launch.`,
+      `- Delegate freely: Explore for discovery, General-Purpose for scoped work. Both read in a fresh context, so a wide or long sweep costs you nothing you need to keep.`,
+      `- Call subagent directly (agent + task). Children run in the background by default, so fan out independent work in one turn and collect the results; reach for \`async: false\` when you must block on that launch.`,
+      `- A subagent run's default deadline is 3 hours, and each fan-out child gets the same, while a \`chain\`/\`parallel\`/\`workflow\` parent runs unbounded; pass \`timeoutMs\` (alias \`maxRuntimeMs\`) on the dispatch to bound that parent, or to set a different deadline in either direction.`,
       isBalancedFamily(profileId)
-        ? `- Send work to reviewer ONLY when the change alters behavior.`
+        ? `- Send work to reviewer when the change alters behavior.`
         : `- Send finished work to reviewer for assessment.`,
     )
     // The consult sentences describe the consultants this profile HAS, and
@@ -2089,22 +2162,29 @@ export function buildPiAppendSystem(
     // the roster cannot launch.
     if (oracle) {
       lines.push(
-        `- Call ${piConsultToolName("oracle")} for a single second opinion when the decision itself feels risky.`,
+        `- Call ${piConsultToolName("oracle")} for a second opinion when the decision itself feels risky.`,
         advisorTool
-          ? `- Call ${piConsultToolName("advisor")} for a single final-plan review (advisory) before presenting it.`
-          : `- There is no advisor in this mode: oracle is the only consultant.`,
-        `- Verify, don't vote: consultant verdicts never substitute for running the tests.`,
+          ? `- Call ${piConsultToolName("advisor")} for one final-plan review (advisory) before you present the plan.`
+          : `- This mode has no advisor, so oracle is your only consultant.`,
+        `- Verify, don't vote: a consultant's verdict never stands in for running the tests.`,
       )
       // The caller half of the redaction contract. Pi has no mirrored CLAUDE.md
-      // for the launcher to write, so `buildPiAgentsMd` is the only surface the
-      // lead reads every turn: without this line a `local` consult would send a
-      // brief — and whatever credential it quoted — to an endpoint nobody here
-      // operates. The Claude launcher derives the same sentence from the same
-      // transport, so the two front-ends cannot drift.
-      if (consultIsLocalTransport(profileId)) lines.push(`- ${LOCAL_CONSULT_REDACTION_LINE}`)
+      // for the launcher to write, so `buildPiAppendSystem` is the only surface
+      // the lead reads every turn: without this sentence a `local` consult would
+      // send a brief, and whatever credential it quoted, to an endpoint nobody
+      // here operates. The Claude launcher derives the same sentence from the
+      // same transport, so the two front-ends cannot drift.
+      //
+      // Emitted once, and only when the consult contract below is not going to
+      // carry it: `FRESH_LOCAL_CONSULT_CONTRACT` already embeds the same line,
+      // so pushing it here too would charge a per-turn digest for a sentence it
+      // repeats verbatim.
+      if (consultIsLocalTransport(profileId) && !advisorTool) {
+        lines.push(`- ${LOCAL_CONSULT_REDACTION_LINE}`)
+      }
     }
     lines.push(
-      `- After any subagent work completes, always write the final answer yourself.`,
+      `- When the subagent work is done, write the final answer yourself.`,
     );
   } else {
     lines.push(

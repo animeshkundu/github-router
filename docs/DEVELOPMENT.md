@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- [Bun](https://bun.sh/) 1.4.2 or newer (latest stable; the default runtime
+- [Bun](https://bun.sh/) 1.4.5 or newer (latest stable; the default runtime
   for developing, testing, and running — `bun install`, `bun test`,
   `bun run dev`). Plain Node.js 24/26 + npm stay supported (the
   `node-compat` CI lane runs the CLI, serve relay, and mock-API smoke

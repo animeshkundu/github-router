@@ -45,6 +45,10 @@ import {
   buildPiSkills,
 } from "./lib/pi-extension"
 import {
+  PI_SEARCH_EXTENSION_PATH,
+  buildPiSearchExtensionSource,
+} from "./lib/pi-search-tools"
+import {
   applyCosmeticUserOverrides,
   buildPiAgentFiles,
   buildPiAppendSystem,
@@ -82,7 +86,12 @@ import {
   kustoToolsEnabled,
   workiqToolsEnabled,
 } from "./lib/mcp-capabilities"
-import { resolvePiSurfaces, writePiMcpJson } from "./lib/pi-mcp-config"
+import { piSearchPublishState, resolvePiSurfaces, writePiMcpJson } from "./lib/pi-mcp-config"
+import {
+  buildPiSubagentConfig,
+  buildPiSubagentEnvVars,
+  PI_SUBAGENT_CONFIG_PATH,
+} from "./lib/pi-subagent-limits"
 import {
   formatBalancedPrerequisiteFailure,
   formatCheapestPrerequisiteFailure,
@@ -615,6 +624,27 @@ export const pi = defineCommand({
         ...(mergedSubagents ? { subagents: mergedSubagents } : {}),
       })
 
+      // pi-subagents reads its run deadline from this config file; 0.90.0 has
+      // no env var for it. Same read/merge/write discipline as settings.json
+      // above so a user who opts into seeding their extensions keeps their own
+      // subagent settings. Unconditional: a --no-peers launch has no subagents,
+      // so this config is inert there; gating it would mean two code paths for
+      // the same file. A config-only directory is not auto-discovered as an
+      // extension (Pi wants index.ts/index.js), so this only moves the default.
+      const subagentConfigPath = path.join(mirror, PI_SUBAGENT_CONFIG_PATH)
+      let existingSubagentConfig: unknown = {}
+      try {
+        existingSubagentConfig = JSON.parse(
+          await fs.readFile(subagentConfigPath, "utf8"),
+        ) as unknown
+      } catch {
+        existingSubagentConfig = {}
+      }
+      await writeJsonFile(
+        subagentConfigPath,
+        buildPiSubagentConfig(existingSubagentConfig),
+      )
+
       // Free `shift+tab` for plan mode. Pi reserves `app.thinking.cycle`
       // against extension overrides, so a registration alone is dropped with
       // "conflicts with built-in shortcut"; the conflict table is keyed by
@@ -712,7 +742,38 @@ export const pi = defineCommand({
       // foreign `reviewer` or `/review` can never land on the router's copy,
       // and the reservation is against this launch's real output rather than
       // a stale mirror copy from the previous one.
-      const routerAgentFiles = peersEnabled ? buildPiAgentFiles(profileId) : {}
+      // One predicate set for "this launch publishes the `search` group",
+      // derived from the group list the MCP writer actually emits. The three
+      // surfaces that name `code` — the child grants, the child extension, the
+      // lead digest — all read it here, so none of them can describe a tool this
+      // launch did not publish. (The digest used to hard-code `codeTool: true`
+      // on the false premise that `push("search")` is unconditional; `push`
+      // returns early when the profile's allow-list withholds the group.)
+      // Peerless launches write no agent files and no extension at all.
+      const searchState = piSearchPublishState(surfaces, peersEnabled)
+      const routerAgentFiles = searchState.peerSearchPublished
+        ? buildPiAgentFiles(profileId, {
+            searchTools: true,
+            // Same signal the digest below uses to pick its ordering variant:
+            // the child's own steer must not claim a semantic index this launch
+            // never provisioned.
+            semanticReady: searchState.semanticReady,
+          })
+        : peersEnabled
+          ? buildPiAgentFiles(profileId, { searchTools: false })
+          : {}
+      if (searchState.peerSearchPublished) {
+        // Child-only search tools. Written OUTSIDE `extensions/` on purpose:
+        // Pi auto-discovers every `<agent dir>/extensions/<name>/index.ts` into
+        // the parent session, and this package must exist only for children
+        // (`subagentOnlyExtensions` is the one loader). See
+        // `src/lib/pi-search-tools.ts` for why the MCP selector path cannot do
+        // this job on Pi 1.10.
+        await writeTextFile(
+          path.join(mirror, PI_SEARCH_EXTENSION_PATH),
+          buildPiSearchExtensionSource({ semanticReady: searchState.semanticReady }),
+        )
+      }
       const routerSkills = buildPiSkills({ profileId, peers: peersEnabled, swe: sweEnabled, search: searchEnabled })
       const routerPrompts = buildPiPrompts({ profileId, swe: sweEnabled, peers: peersEnabled })
       for (const [rel, content] of Object.entries(routerAgentFiles)) {
@@ -738,12 +799,12 @@ export const pi = defineCommand({
         path.join(mirror, "APPEND_SYSTEM.md"),
         buildPiAppendSystem(profileId, {
           peers: peersEnabled,
-          // Unconditional: `resolvePiSurfaces` pushes the `search` group on every
-          // launch, so the `code` tool is always in the roster and its ordering
-          // always deserves a line. `semanticReady` is the narrower question of
-          // which engine will answer it, and only picks the variant.
-          codeTool: true,
-          semanticReady: surfaces.codeSearch,
+          // Not unconditional: `code` only deserves an ordering line when this
+          // launch actually publishes the `search` group. Naming a tool absent
+          // from the roster is a dead pointer. `semanticReady` is the narrower
+          // question of which engine will answer it, and only picks the variant.
+          codeTool: searchState.codeTool,
+          semanticReady: searchState.semanticReady,
           bridge: bridgeActive,
         }),
       )
@@ -1098,9 +1159,13 @@ export const pi = defineCommand({
           // not — only the launcher knows where the caller actually is.
           GH_ROUTER_WORKSPACE: process.cwd(),
           // Balanced nests reviewer→Explore under General-Purpose, i.e.
-          // lead→General-Purpose→reviewer→Explore (3 deep); the default
-          // nesting guard is 2 and would fail the deepest edge closed.
-          PI_SUBAGENT_MAX_DEPTH: "3",
+          // lead→General-Purpose→reviewer→Explore (3 deep); the default nesting
+          // guard is 2 and would fail the deepest edge closed. The per-run child
+          // ADMISSION cap rides the same object; see `pi-subagent-limits.ts` for
+          // what still bounds a fan-out and what does not.
+          // The RUN DEADLINE is deliberately not an env var here (0.90.0 reads
+          // none); it lives in the generated extensions/subagent/config.json.
+          ...buildPiSubagentEnvVars(),
           ...(aicLedgerEnv ? { [AIC_LEDGER_ENV]: aicLedgerEnv } : {}),
           ...(aicStatusCommandEnv
             ? { [PI_STATUS_COMMAND_ENV]: aicStatusCommandEnv }

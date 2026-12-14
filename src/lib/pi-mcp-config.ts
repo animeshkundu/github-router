@@ -200,6 +200,45 @@ export function peersGroupDescription(
   return parts.join(" ")
 }
 
+/**
+ * Every "does this launch publish `code`?" decision, derived ONCE.
+ *
+ * These used to be derived independently and could disagree. The child-side
+ * grant reads the profile's `allowedGroups`; the lead digest hard-coded
+ * `codeTool: true` on the assumption that `push("search")` publishes
+ * unconditionally. It does not: `push` returns early when the profile's
+ * allow-list withholds the group, so a future search-less profile would have
+ * told its lead to use a tool absent from the roster, and would have described
+ * an engine for it too. Read `groups`, which is the emitted truth, and read it
+ * in one place so no two surfaces can drift apart again.
+ *
+ * `semanticReady` is deliberately narrower than `codeTool`: it picks WHICH
+ * engine to describe, so it is only meaningful when a tool exists to describe.
+ */
+export function piSearchPublishState(
+  surfaces: Pick<PiSurfaceDecision, "groups" | "codeSearch">,
+  peersEnabled: boolean,
+): PiSearchPublish {
+  const searchPublished = surfaces.groups.some((entry) => entry.group === "search")
+  return {
+    searchPublished,
+    peerSearchPublished: peersEnabled && searchPublished,
+    codeTool: searchPublished,
+    semanticReady: searchPublished && surfaces.codeSearch,
+  }
+}
+
+export interface PiSearchPublish {
+  /** This launch publishes the `search` MCP group. */
+  searchPublished: boolean
+  /** ...and this launch has children to grant it to. */
+  peerSearchPublished: boolean
+  /** The lead digest's `codeTool` gate; same value as `searchPublished`. */
+  codeTool: boolean
+  /** Which engine variant to describe; false when no tool is published. */
+  semanticReady: boolean
+}
+
 export interface PiSurfaceDecision {
   /** ColBERT / `--search` surfaces: `pi-web-access`, the semantic skill, the launch card. */
   search: boolean
