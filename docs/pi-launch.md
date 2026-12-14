@@ -179,6 +179,16 @@ note in §Tool choice above). Installed `pi-subagents`
 0.90.0 removed the old `max_turns` frontmatter knob, which is one more reason
 the consults are MCP tools: a tool call is one dispatch by construction, while
 a subagent would be bounded by the session and not by a turn budget.
+Every agent also carries `timeoutMs: 10800000` (3 hours) frontmatter, alongside
+a generated `<mirror>/extensions/subagent/config.json` holding the same value
+(`pi-subagent-limits.ts`). The two seams are not redundant: the config file
+reaches foreground launches of every shape and a plain single-agent async run,
+but `buildAsyncRunnerSteps` resolves a runner child's deadline as
+`a.defaultTimeoutMs ?? DEFAULT_ASYNC_TIMEOUT_MS` and never consults the config
+default, so without the frontmatter a chain/parallel/workflow child would keep
+the built-in 30 minutes while its parent ran for three hours. A per-call
+`timeoutMs`/`maxRuntimeMs` still wins over both, in either direction, which is
+the lead's override.
 `contact_supervisor`
 appears only on `General-Purpose` (blocked-writer escalation) by contract —
 leaves deliberately never page the supervisor, even though core slots would

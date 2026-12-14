@@ -9,6 +9,7 @@ import { LOCAL_CONSULT_MODELS } from "./local-consult-models"
 import { LOCAL_PROFILE_TIER_MODELS } from "./local-profile-contract"
 import { piConsultToolName } from "./pi-tool-name"
 import { PI_SEARCH_EXTENSION_AGENT_REF } from "./pi-search-tools"
+import { PI_SUBAGENT_DEADLINE_FRONTMATTER } from "./pi-subagent-limits"
 import { LAUNCH_SECRET_HEADER } from "./messages-identity-preflight"
 import {
   balancedContractFor,
@@ -1802,6 +1803,12 @@ export function buildPiAgentFiles(
       "systemPromptMode: replace",
       "inheritProjectContext: true",
       "defaultContext: fresh",
+      // Runner-children of an async composite read ONLY this value
+      // (`a.defaultTimeoutMs ?? DEFAULT_ASYNC_TIMEOUT_MS`), never the config
+      // file, so without it a chain/parallel/workflow child keeps the 30-minute
+      // built-in while its parent runs for 3 hours. The lead's per-call
+      // `timeoutMs` still wins over it in both directions.
+      PI_SUBAGENT_DEADLINE_FRONTMATTER,
     ];
     if (searchTools) {
       // Child-only: the extension lives outside `<mirror>/extensions/` so Pi
@@ -2144,7 +2151,7 @@ export function buildPiAppendSystem(
     lines.push(
       `- Delegate FREELY to Explore for discovery and General-Purpose for scoped work.`,
       `- Call subagent directly (agent + task). Children run in the background by default, so fan out independent work in one turn and collect the results; pass \`async: false\` only when you must block on that launch.`,
-      `- A subagent run's default deadline is 3 hours; pass \`timeoutMs\` (alias \`maxRuntimeMs\`) on the dispatch to override it in either direction.`,
+      `- A subagent run's default deadline is 3 hours, and so is each fan-out child's; pass \`timeoutMs\` (alias \`maxRuntimeMs\`) on the dispatch to override it in either direction.`,
       isBalancedFamily(profileId)
         ? `- Send work to reviewer ONLY when the change alters behavior.`
         : `- Send finished work to reviewer for assessment.`,

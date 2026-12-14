@@ -3,10 +3,12 @@ import { readFileSync } from "node:fs"
 import { describe, expect, test } from "bun:test"
 
 import {
-  buildPiSubagentConfig,
   PI_SUBAGENT_CONFIG_PATH,
+  PI_SUBAGENT_DEADLINE_FRONTMATTER,
   PI_SUBAGENT_DEFAULT_TIMEOUT_MS,
+  buildPiSubagentConfig,
 } from "~/lib/pi-subagent-limits"
+import { buildPiAgentFiles } from "~/lib/pi-models-settings"
 
 describe("pi-subagents generated run deadline", () => {
   test("no existing config yields just the 3h deadline", () => {
@@ -56,6 +58,58 @@ describe("pi-subagents generated run deadline", () => {
     expect(PI_SUBAGENT_CONFIG_PATH.endsWith("index.ts")).toBe(false)
     expect(PI_SUBAGENT_CONFIG_PATH.endsWith("index.js")).toBe(false)
     expect(PI_SUBAGENT_CONFIG_PATH).toBe("extensions/subagent/config.json")
+  })
+
+  test("the same deadline rides every agent frontmatter, verbatim", () => {
+    // The config file does NOT reach the runner children of an async composite:
+    // `buildAsyncRunnerSteps` resolves `a.defaultTimeoutMs ?? 30m` and never
+    // reads the config default. The frontmatter is the only seam for them, so
+    // every generated agent must carry it and it must be the same number.
+    expect(PI_SUBAGENT_DEADLINE_FRONTMATTER).toBe(`timeoutMs: ${PI_SUBAGENT_DEFAULT_TIMEOUT_MS}`)
+    for (const profileId of ["cheapest", "cheapest2", "balanced", "balanced2", "local", "local2"] as const) {
+      for (const [, content] of Object.entries(buildPiAgentFiles(profileId))) {
+        expect(content).toContain(`\n${PI_SUBAGENT_DEADLINE_FRONTMATTER}\n`)
+      }
+      // Peers-off still writes agents (a --no-peers launch writes none); the
+      // grant is orthogonal to the deadline, so pin it independent of search.
+      for (const [, content] of Object.entries(buildPiAgentFiles(profileId, { searchTools: false }))) {
+        expect(content).toContain(`\n${PI_SUBAGENT_DEADLINE_FRONTMATTER}\n`)
+      }
+    }
+  })
+
+  test("the frontmatter line is valid for pi-subagents' frontmatter parser", () => {
+    // agents.js parses `Number(frontmatter.timeoutMs)` and THROWS on a
+    // non-positive-integer, which would fail the whole launch rather than
+    // quietly reverting to 30 minutes. Pin the parsed value, not the text.
+    const parsed = Number(PI_SUBAGENT_DEADLINE_FRONTMATTER.replace("timeoutMs: ", ""))
+    expect(Number.isInteger(parsed)).toBe(true)
+    expect(parsed).toBe(PI_SUBAGENT_DEFAULT_TIMEOUT_MS)
+  })
+
+  test("the generated frontmatter parses the way pi-subagents reads it", () => {
+    // pi-subagents does NOT use a YAML parser: `parseFrontmatter`
+    // (src/agents/frontmatter.js:113) is a flat scan whose only rule is
+    // `^([\w-]+):\s*(.*)$` with the value trimmed, and `agents.js:2014` then
+    // does `Number(frontmatter.timeoutMs)` and THROWS unless it is a positive
+    // integer. That is why an unquoted colon in `description:` is legal here
+    // and why a bare-string mistake in the deadline would break the whole
+    // launch instead of quietly reverting to 30 minutes. Mirror both rules.
+    const files = buildPiAgentFiles("local", { searchTools: true })
+    expect(Object.keys(files).length).toBeGreaterThan(0)
+    for (const [, content] of Object.entries(files)) {
+      const frontmatter = content.split("\n---")[0]
+      expect(frontmatter.startsWith("---")).toBe(true)
+      const fields: Record<string, string> = {}
+      for (const line of frontmatter.split("\n")) {
+        const match = line.match(/^([\w-]+):\s*(.*)$/)
+        if (match) fields[match[1]!] = match[2]!.trim()
+      }
+      expect(fields.timeoutMs).toBe(String(PI_SUBAGENT_DEFAULT_TIMEOUT_MS))
+      const parsed = Number(fields.timeoutMs)
+      expect(Number.isInteger(parsed)).toBe(true)
+      expect(parsed).toBe(PI_SUBAGENT_DEFAULT_TIMEOUT_MS)
+    }
   })
 
   test("the launcher raises the per-run child admission cap", () => {
