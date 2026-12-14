@@ -372,15 +372,18 @@ mock.module("~/lib/claude-md-injection", () => ({
   // The MCP handler is reached from claude.ts (claude.ts -> codex-mcp-config ->
   // peer-mcp-personas -> routes/mcp/handler) and appends these contracts to the
   // consult tool descriptions. Any named export requested through this mock has
-  // to exist or bun refuses the whole module — Bun 1.4.2 enforces this at load
-  // time while the 1.5 canary does not, which is why CI caught the missing local
-  // sibling after the local suite went green. The pin below keeps this mock in
-  // sync with every named import from the real module.
+  // to exist or bun refuses the whole module — Bun 1.4.x (the CI gate) enforces
+  // this at load time while 1.5 does not, which is why CI caught the missing
+  // local sibling after the local suite went green. The pin below keeps this
+  // mock in sync with every named import from the real module.
   FRESH_CONSULT_CONTRACT: "Consult the peers (test contract).",
   FRESH_LOCAL_CONSULT_CONTRACT: "Consult the peers locally (test contract).",
   // src/lib/codex-mcp-config.ts imports this statically, so the mock has to
   // carry it too. The flat guard below catches any future named import.
   GATHERING_SUBAGENT_CLAUSE: "## Gathering (test clause)",
+  // src/lib/pi-models-settings.ts imports this statically for the always-resident
+  // digest. The guard below is what caught its absence, in the isolated lane.
+  EXPLAIN_PLAINLY_LINE: "- Explain things plainly (test line).",
 }))
 
 // Guard the shape of the module mock above without importing the mocked module:

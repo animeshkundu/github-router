@@ -15,7 +15,9 @@ A reverse proxy that exposes GitHub Copilot as OpenAI and Anthropic compatible A
 - **Lint & Fix staged files:**
   `bunx lint-staged`
 - **Test all:**
-   `bun test`
+   `bun run test` (builds, then runs BOTH lanes via `scripts/run-tests.ts`)
+- **Test fast lane only:**
+   `bun test` (lane 1: `bunfig.toml` sets `pathIgnorePatterns = ["tests/isolated/**"]`, so this silently skips the 77 isolated files)
 - **Test single file:**
    `bun test tests/create-chat-completions.test.ts`
 - **Typecheck:**
