@@ -216,15 +216,20 @@ export function peersGroupDescription(
  * engine to describe, so it is only meaningful when a tool exists to describe.
  */
 export function piSearchPublishState(
-  surfaces: Pick<PiSurfaceDecision, "groups" | "codeSearch">,
+  surfaces: Pick<PiSurfaceDecision, "groups" | "codeSearch" | "codeSearchBackend">,
   peersEnabled: boolean,
 ): PiSearchPublish {
   const searchPublished = surfaces.groups.some((entry) => entry.group === "search")
+  const semanticReady = searchPublished && surfaces.codeSearch
   return {
     searchPublished,
     peerSearchPublished: peersEnabled && searchPublished,
     codeTool: searchPublished,
-    semanticReady: searchPublished && surfaces.codeSearch,
+    semanticReady,
+    // Bluebird only means anything when there is a tool to describe AND an
+    // engine behind it. A published-but-disabled seam must describe the plain
+    // lexical engine, not a remote index nothing routed to.
+    codeSearchBackend: semanticReady ? surfaces.codeSearchBackend : "plain",
   }
 }
 
@@ -235,8 +240,19 @@ export interface PiSearchPublish {
   peerSearchPublished: boolean
   /** The lead digest's `codeTool` gate; same value as `searchPublished`. */
   codeTool: boolean
-  /** Which engine variant to describe; false when no tool is published. */
+  /** Which engine-variant family to describe; false when no tool is published. */
   semanticReady: boolean
+  /**
+   * WHICH engine answers `code`, for the prose that describes it.
+   *
+   * Three arms, because the router has three: `colbert` (local semantic index
+   * with BM25F fallback), `bluebird` (the remote Azure DevOps index, which
+   * REPLACES ColBERT and never falls back locally), and `plain` (BM25F only,
+   * no index at all). A digest that names the wrong one is worse than silence:
+   * it tells the model to read a `lexical-fallback` that the Bluebird path
+   * cannot emit, and to expect a local index nothing provisioned.
+   */
+  codeSearchBackend: "colbert" | "bluebird" | "plain"
 }
 
 export interface PiSurfaceDecision {

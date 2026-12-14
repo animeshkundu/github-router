@@ -134,15 +134,22 @@ const WEB_PARAMETERS = {
 /**
  * The `code` tool description, matched to the engine this launch actually has.
  *
- * Two variants for the same reason the parent digest carries two: a child told
+ * Three arms for the same reason the parent digest carries three: a child told
  * to expect meaning-ranked search on a lexical-only launch asks for concepts,
- * gets a `lexical-fallback`, and reads the label as a miss. The lexical variant
- * says the fallback is the expected state.
+ * gets a `lexical-fallback`, and reads the label as a miss; a child told to
+ * expect a local fallback under Bluebird keeps retrying a query whose actual
+ * problem is credentials. The lexical arm says the fallback is the expected
+ * state and the Bluebird arm says there is no fallback at all.
  */
-function codeDescription(semanticReady: boolean): string {
-  if (semanticReady) {
+function codeDescription(backend: "colbert" | "bluebird" | "plain"): string {
+  if (backend === "bluebird") {
     return (
-      "Fast structured code search over this workspace. Default (`mode:\"semantic\"`, or omit `mode`) ranks by MEANING via ColBERT, and transparently returns lexical (BM25F) results when that index is building, stale, or absent — the response `source` says which engine answered (`semantic` | `lexical` | `lexical-fallback`), so a degrade is never silent. On a `lexical-fallback` the `notice` says how to proceed. Reach for this before reading files broadly; launching several searches in parallel (definition + callers + tests) is one round trip. `workspace` is pinned to this launch's tree; use `file_glob` to narrow it."
+      "Fast structured code search. On this launch the workspace is indexed in Azure DevOps, so `mode:\"semantic\"` (the default) ranks by MEANING via code-aware embeddings and `mode:\"lexical\"` runs the indexed ranked-keyword search. `exact`, `regex`, and `ast` run locally against the live tree. `source` says which path answered (`semantic` | `lexical` | `error`); there is NO local fallback, so `source:\"error\"` means the service or its credentials need attention and `notice` carries the cause, so fix that rather than rephrasing the query. Reach for this before reading files broadly; launching several searches in parallel (definition + callers + tests) is one round trip. `workspace` is pinned to this launch's tree; use `file_glob` to narrow it."
+    )
+  }
+  if (backend === "colbert") {
+    return (
+      "Fast structured code search over this workspace. Default (`mode:\"semantic\"`, or omit `mode`) ranks by MEANING via ColBERT, and transparently returns lexical (BM25F) results when that index is building, stale, or absent; the response `source` says which engine answered (`semantic` | `lexical` | `lexical-fallback`), so a degrade is never silent. On a `lexical-fallback` the `notice` says how to proceed. Reach for this before reading files broadly; launching several searches in parallel (definition + callers + tests) is one round trip. `workspace` is pinned to this launch's tree; use `file_glob` to narrow it."
     )
   }
   return (
@@ -156,13 +163,25 @@ const WEB_DESCRIPTION =
 /**
  * Generate `<mirror>/child-extensions/gh-router-search/index.ts`.
  *
- * `semanticReady` follows the digest's `codeSearch` flag (semantic search OR
- * Bluebird): the extension only forwards to the proxy, so it describes the tool
- * the proxy serves rather than deciding anything itself.
+ * `codeSearchBackend` follows the digest's own flag (semantic search, Bluebird,
+ * or neither): the extension only forwards to the proxy, so it describes the
+ * tool the proxy serves rather than deciding anything itself. `semanticReady`
+ * stays accepted so an older caller keeps its meaning (`true` → ColBERT).
  */
 export function buildPiSearchExtensionSource(opts: {
   semanticReady: boolean
+  codeSearchBackend?: "colbert" | "bluebird" | "plain"
 }): string {
+  const backend: "colbert" | "bluebird" | "plain" =
+    // An explicitly named backend wins: `semanticReady` is the legacy boolean
+    // shorthand for "colbert or nothing", so a caller that names an engine gets
+    // the prose for that engine. Letting `semanticReady:false` override an
+    // explicit `"colbert"` collapsed two of the three arms into one string.
+    opts.codeSearchBackend !== undefined
+      ? opts.codeSearchBackend
+      : opts.semanticReady
+        ? "colbert"
+        : "plain"
   return [
     `// gh-router child search tools (code, web). Generated per launch; do not edit.`,
     `// Loaded ONLY through an agent's subagentOnlyExtensions; never auto-discovered.`,
@@ -218,7 +237,7 @@ export function buildPiSearchExtensionSource(opts: {
     `  pi.registerTool({`,
     `    name: "code",`,
     `    label: "Code search",`,
-    `    description: ${JSON.stringify(codeDescription(opts.semanticReady))},`,
+    `    description: ${JSON.stringify(codeDescription(backend))},`,
     `    parameters: CODE_PARAMETERS,`,
     `    async execute(_toolCallId, params, signal) {`,
     `      const { text, isError } = await callSearchTool("code", params, signal);`,
