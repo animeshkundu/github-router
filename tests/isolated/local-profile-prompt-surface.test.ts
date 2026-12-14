@@ -316,9 +316,9 @@ describe("search guidance matches the launch's backend", () => {
       const surfaces = text(profile)
       expect(surfaces.directive).toContain(GATHERING_DIRECTIVE_CLAUSE)
       expect(surfaces.digest).toContain(GATHERING_DIGEST_SENTENCE.trimEnd())
-      // The three facts it must not lose: the shell-grep ban, the concurrency
-      // rule, and the background-at-timeout recovery.
-      expect(surfaces.directive).toContain("Never shell out to `grep` or `rg`")
+      // The three facts it must not lose: the `Grep`-covers-ripgrep rule, the
+      // concurrency rule, and the background-at-timeout recovery.
+      expect(surfaces.directive).toContain("`Grep` already runs ripgrep")
       expect(surfaces.directive).toContain("batch independent searches")
       expect(surfaces.directive).toContain("moves to the background")
     }

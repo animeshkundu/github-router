@@ -658,8 +658,10 @@ describe("pi-memory-bridge context contract line", () => {
     expect(withBridge).toContain(PI_CONTEXT_CONTRACT_LINE)
     expect(without).not.toContain(PI_CONTEXT_CONTRACT_LINE)
     expect(absent).not.toContain(PI_CONTEXT_CONTRACT_LINE)
-    // It says follow-and-cite, not restate: the measured failure mode.
-    expect(PI_CONTEXT_CONTRACT_LINE).toContain("do not restate")
+    // It says follow-and-cite, then keep it out of the reply: the measured
+    // failure mode is paraphrasing the file back at the user.
+    expect(PI_CONTEXT_CONTRACT_LINE).toContain("cite the rule")
+    expect(PI_CONTEXT_CONTRACT_LINE).toContain("keep them out of your replies")
     expect(PI_CONTEXT_CONTRACT_LINE.indexOf("AGENTS.md")).toBeGreaterThan(-1)
   })
 })

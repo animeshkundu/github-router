@@ -295,7 +295,7 @@ describe("pi native agent files (pi-subagents contract)", () => {
         /^tools: read, grep, find, ls, bash, code, web$/m,
       )
       expect(files["agents/explore.md"]!).not.toContain("async:")
-      expect(files["agents/explore.md"]!).toContain("Never modify files.")
+      expect(files["agents/explore.md"]!).toContain("no file changes.")
     }
   })
 

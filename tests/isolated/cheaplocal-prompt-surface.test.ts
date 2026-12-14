@@ -191,7 +191,7 @@ describe("the consult contract is the cheapest one minus its consultant claims",
     // are about the WORK, so they stay verbatim.
     expect(LOCAL_CONSULT_ADVISOR_CONTRACT).toContain("you have roughly 8-10 advisor calls")
     expect(LOCAL_CONSULT_ADVISOR_CONTRACT).toContain("a pre-commit framing check")
-    expect(LOCAL_CONSULT_ADVISOR_CONTRACT).toContain("Do NOT spend one on routine progress")
+    expect(LOCAL_CONSULT_ADVISOR_CONTRACT).toContain("Routine progress, reassurance, and completion ritual")
     expect(LOCAL_CONSULT_ADVISOR_CONTRACT).toContain("facts go to direct evidence")
   })
 

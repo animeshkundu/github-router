@@ -149,8 +149,8 @@ describe("pi balanced profile", () => {
     // suite, not here). This keeps the Pi-side contract honest: every profile
     // Pi can actually launch either names the MCP advisor or says there is
     // none.
-    expect(buildPiAppendSystem("balanced")).toContain("There is no advisor")
-    expect(buildPiAppendSystem("local")).not.toContain("There is no advisor")
+    expect(buildPiAppendSystem("balanced")).toContain("has no advisor")
+    expect(buildPiAppendSystem("local")).not.toContain("has no advisor")
     for (const profileId of ["balanced", "balanced2"] as const) {
       expect(piAdvisorModel(profileId)).toBeUndefined()
     }

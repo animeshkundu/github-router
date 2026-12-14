@@ -126,10 +126,13 @@ describe("pi child search extension source", () => {
     // still starts with "../" and still contains the path. Resolving it the way
     // pi-subagents does (`dirname(agentFile)` + ref) is the assertion that makes
     // a depth slip a test failure instead of a live 404 in every child.
-    expect(join("agents", PI_SEARCH_EXTENSION_AGENT_REF)).toBe(PI_SEARCH_EXTENSION_PATH)
-    expect(join("agents", PI_SEARCH_EXTENSION_AGENT_REF)).toBe(
-      "child-extensions/gh-router-search/index.ts",
-    )
+    //
+    // The second assertion compares against `join(...)` of the same POSIX
+    // constant rather than a literal: `path.join` on Windows emits backslashes,
+    // so a hardcoded `child-extensions/...` literal failed the Windows lane
+    // while the depth it was checking was correct.
+    expect(join("agents", PI_SEARCH_EXTENSION_AGENT_REF)).toBe(join(PI_SEARCH_EXTENSION_PATH))
+    expect(PI_SEARCH_EXTENSION_PATH).toBe("child-extensions/gh-router-search/index.ts")
   })
 })
 
@@ -406,8 +409,8 @@ describe("pi agent files: search grant", () => {
         expect(content).not.toContain("Search `code` first")
         expect(content).not.toContain("Reach for `web` only")
       }
-      // The `rg` fallback survives the veto — it is a fact about the harness.
-      expect(files["agents/explore.md"]!).toContain("use `rg` over `grep`")
+      // The `grep` fallback survives the veto — it is a fact about the harness.
+      expect(files["agents/explore.md"]!).toContain("the `grep` tool, which runs ripgrep")
     }
   })
 
@@ -483,11 +486,11 @@ describe("pi agent files: search grant", () => {
     for (const profileId of ["cheapest", "local"] as const) {
       const semantic = buildPiAgentFiles(profileId, { semanticReady: true })["agents/explore.md"]!
       const lexical = buildPiAgentFiles(profileId, { semanticReady: false })["agents/explore.md"]!
-      expect(semantic).toContain("semantic mode for intent")
-      expect(semantic).not.toContain("semantic is off on this launch")
-      expect(lexical).toContain("semantic is off on this launch")
-      expect(lexical).toContain("expected state, not a miss")
-      expect(lexical).not.toContain("semantic mode for intent")
+      expect(semantic).toContain("`semantic` mode for intent")
+      expect(semantic).not.toContain("This launch answers lexically")
+      expect(lexical).toContain("This launch answers lexically")
+      expect(lexical).toContain("the answer still stands")
+      expect(lexical).not.toContain("`semantic` mode for intent")
       // The default is the lexical variant for the same reason the digest
       // defaults that way: `--search` is off unless asked for.
       expect(buildPiAgentFiles(profileId)["agents/explore.md"]!).toBe(lexical)
