@@ -1709,6 +1709,11 @@ function roleDescription(
  *   `subagentOnlyExtensions` line is not optional: a FOREGROUND child is an
  *   in-process session and never loads the parent's ambient extensions, so
  *   without it `async: false` launches would fail their own allowlist check.
+ * - `semanticReady` picks the engine half of the child's ordering line, from
+ *   the same `surfaces.codeSearch` signal the digest's variant uses. A child
+ *   told to expect meaning-ranked search on a lexical-only launch reads its own
+ *   `lexical-fallback` as a miss; the lexical variant says the fallback is the
+ *   expected state.
  * - The `code`/`web` grant is gated on the profile publishing the `search`
  *   group (`profileDescriptor(profileId).allowedGroups`). A frontmatter that
  *   names a tool the launch never publishes is a dead pointer: the child would
@@ -1716,7 +1721,7 @@ function roleDescription(
  */
 export function buildPiAgentFiles(
   profileId: PiProfileId,
-  opts: { searchTools?: boolean } = {},
+  opts: { searchTools?: boolean; semanticReady?: boolean } = {},
 ): Record<string, string> {
   const files: Record<string, string> = {}
   // Whether this profile can reach the advisor MCP tool. Read once here so the
@@ -1739,6 +1744,13 @@ export function buildPiAgentFiles(
   const searchTools =
     opts.searchTools !== false
     && (profileGroups === undefined || profileGroups.has("search"))
+  // Which engine will answer `code` in this child. Same signal, same reading as
+  // the digest's variant choice (`buildPiAppendSystem`: `semanticReady === true`
+  // selects `PI_SEARCH_ORDER_LINE`, everything else the lexical sibling), so the
+  // two surfaces cannot disagree about a launch. Unlike the digest there is no
+  // `tool_search` step to name: the extension registers `code` directly, so it
+  // is in the child's tool list from the first turn.
+  const semanticReady = searchTools && opts.semanticReady === true
   for (const role of piNativeRoles(profileId)) {
     const isImplementer = role.name === "General-Purpose"
     const isReviewer = role.name === "reviewer"
@@ -1841,10 +1853,16 @@ export function buildPiAgentFiles(
     // fallback for what ranking cannot answer. Without the grant the steer says
     // nothing about `code` — a dead pointer in a child's own prompt is exactly
     // what the tools line is supposed to prevent.
+    // The engine half of the ordering line is NOT unconditional: a child told
+    // "semantic mode for intent" on a lexical-only launch asks for concepts,
+    // gets a `lexical-fallback`, and reads the label as a miss. This is the same
+    // split the parent digest carries, driven by the same flag.
     const gatherSteer = gatheringSteer
       ? searchTools
         ? [
-            "Search `code` first, before reading broadly: semantic mode for intent, `lexical`/`exact` for a symbol, file, error, route, flag, or config key; `source`/`notice` say which engine answered, and a `lexical-fallback` means semantic did not run, not that the symbol is absent.",
+            semanticReady
+              ? "Search `code` first, before reading broadly: semantic mode for intent, `lexical`/`exact` for a symbol, file, error, route, flag, or config key; `source`/`notice` say which engine answered, and a `lexical-fallback` means semantic did not run, not that the symbol is absent."
+              : "Search `code` first, before reading broadly: semantic is off on this launch, so it answers lexically and a `lexical-fallback` source is the expected state, not a miss; `lexical`/`exact` for a symbol, file, error, route, flag, or config key.",
             "Take what ranking cannot answer to `rg`: every occurrence, an exact token, a regex, a filename. Always use `rg` over `grep`.",
             "Reach for `web` only for external facts — API documentation, an unfamiliar error, upstream issues, release notes — never for this repository.",
           ]

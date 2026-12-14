@@ -723,7 +723,13 @@ export const pi = defineCommand({
       const peerSearchPublished =
         peersEnabled && surfaces.groups.some((entry) => entry.group === "search")
       const routerAgentFiles = peerSearchPublished
-        ? buildPiAgentFiles(profileId, { searchTools: true })
+        ? buildPiAgentFiles(profileId, {
+            searchTools: true,
+            // Same signal the digest below uses to pick its ordering variant:
+            // the child's own steer must not claim a semantic index this launch
+            // never provisioned.
+            semanticReady: surfaces.codeSearch,
+          })
         : peersEnabled
           ? buildPiAgentFiles(profileId, { searchTools: false })
           : {}

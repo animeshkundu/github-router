@@ -590,6 +590,12 @@ Pi allows `--no-peers`. Do not "fix" this back into parity.
   the prose that names them. Child bodies say `code` first, keep `rg` for what
   ranking cannot answer (every occurrence, an exact token, a regex, a
   filename), and reserve `web` for external facts — never for this repository.
+  That first line carries the same two-variant split the digest does, picked by
+  the same `surfaces.codeSearch` flag
+  (`buildPiAgentFiles(profileId, { semanticReady })`): the lexical launch's
+  child is told the fallback is the expected state, not a miss, because the
+  common launch has no semantic index and a child that retries an "absent"
+  symbol burns a turn.
 
   **Batching and bounds, on the families whose lead gathers.** `cheapest`,
   `cheapest2`, `local`, and `local2` carry two more lines. `PI_PARALLEL_TOOL_LINE`

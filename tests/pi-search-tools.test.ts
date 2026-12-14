@@ -1,4 +1,7 @@
-import { describe, expect, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, test } from "bun:test"
+import { randomUUID } from "node:crypto"
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 
 import {
   PI_SEARCH_EXTENSION_AGENT_REF,
@@ -8,6 +11,36 @@ import {
 import { buildPiAgentFiles } from "../src/lib/pi-models-settings"
 import { resolvePiSurfaces } from "../src/lib/pi-mcp-config"
 import { profileDescriptor } from "../src/lib/launch-profile"
+import { NON_PERSONA_MCP_TOOLS } from "../src/lib/peer-mcp-personas"
+import { validateToolArguments } from "../src/vendor/pi/ai/utils/validation.ts"
+import type { Tool, ToolCall } from "../src/vendor/pi/ai/types.ts"
+
+// Inside the repo, not the OS temp dir: Bun's loader resolves /var/folders on
+// macOS through /private/var and the module is not found (same reason
+// tests/pi-paste-flat.test.ts keeps its sandbox here).
+const SANDBOX = join(process.cwd(), "node_modules", ".cache", "gh-router-pi-search")
+mkdirSync(SANDBOX, { recursive: true })
+afterAll(() => rmSync(SANDBOX, { recursive: true, force: true }))
+
+// Bun runs every test file in one process, so a stubbed `globalThis.fetch` that
+// is not restored leaks into whichever file runs next. Every real-HTTP suite in
+// this repo (E2E, chaos, fleet, server lifecycle) binds `fetch`, and they fail
+// with `TypeError: Expected URL scheme` instead of a useful message. Snapshot
+// once and restore after EACH test, so a mid-test throw cannot leak either.
+const REAL_FETCH = globalThis.fetch
+const HOOK_ENV = [
+  "GH_ROUTER_HOOK_MCP_URL",
+  "GH_ROUTER_HOOK_NONCE",
+  "GH_ROUTER_WORKSPACE",
+] as const
+const SAVED_ENV = new Map(HOOK_ENV.map((key) => [key, process.env[key]]))
+afterEach(() => {
+  globalThis.fetch = REAL_FETCH
+  for (const [key, value] of SAVED_ENV) {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+})
 
 describe("pi child search extension source", () => {
   test("is syntactically valid TypeScript for both engine variants", () => {
@@ -32,6 +65,7 @@ describe("pi child search extension source", () => {
   test("registers exactly `code` and `web`, each returning { content: [...] }", () => {
     // A bare string return renders as an EMPTY tool result — the model sees
     // nothing. This is the one bug that made the whole approach look broken.
+    // The runtime test below is the real guard; this only pins the emission.
     const src = buildPiSearchExtensionSource({ semanticReady: true })
     expect(src.match(/pi\.registerTool\(\{/g)).toHaveLength(2)
     expect(src).toContain(`name: "code"`)
@@ -78,7 +112,257 @@ describe("pi child search extension source", () => {
       "../child-extensions/gh-router-search/index.ts",
     )
   })
+
+  test("resolving the ref from the agents/ dir lands exactly on the write path", () => {
+    // The string identity above cannot catch a wrong DEPTH: `../../child-…`
+    // still starts with "../" and still contains the path. Resolving it the way
+    // pi-subagents does (`dirname(agentFile)` + ref) is the assertion that makes
+    // a depth slip a test failure instead of a live 404 in every child.
+    expect(join("agents", PI_SEARCH_EXTENSION_AGENT_REF)).toBe(PI_SEARCH_EXTENSION_PATH)
+    expect(join("agents", PI_SEARCH_EXTENSION_AGENT_REF)).toBe(
+      "child-extensions/gh-router-search/index.ts",
+    )
+  })
 })
+
+/**
+ * Runtime tests for the generated extension.
+ *
+ * Everything above reads the generated SOURCE. That cannot distinguish a live
+ * `return { content: [...] }` from the same literal sitting in a comment, and it
+ * cannot catch the failure this whole branch exists to end: Pi renders
+ * `result.content ?? []` (`src/vendor/pi/agent/agent-loop.ts:937`), so a tool
+ * that returns a bare string produces an EMPTY result while reporting success.
+ * These tests load the emitted module and drive `execute()`.
+ */
+describe("pi child search extension: runtime behaviour", () => {
+  type ToolDef = {
+    name: string
+    label?: string
+    description: string
+    parameters: Record<string, unknown>
+    execute: (
+      toolCallId: string,
+      params: Record<string, unknown>,
+      signal?: AbortSignal,
+      onUpdate?: (partial: unknown) => void,
+    ) => Promise<{ content: Array<{ type: string; text: string }>; details?: unknown; isError?: boolean }>
+  }
+
+  type Captured = {
+    tool: string
+    url: string
+    headers: Record<string, string>
+    body: { jsonrpc: string; id: number; method: string; params: { name: string; arguments: unknown } }
+  }
+
+  /**
+   * Load the emitted extension with a stub `pi` that captures registrations.
+   *
+   * The generated file reads `GH_ROUTER_HOOK_*` into module constants at import
+   * time, so a caller must set the environment BEFORE calling this. Each call
+   * writes a uniquely named file so Bun's module cache cannot hand back a
+   * previous variant.
+   */
+  async function load(opts: { semanticReady?: boolean } = {}) {
+    const file = join(SANDBOX, `index-${randomUUID()}.ts`)
+    writeFileSync(file, buildPiSearchExtensionSource({ semanticReady: opts.semanticReady ?? true }), "utf8")
+    const mod = (await import(file)) as { default?: unknown }
+    expect(typeof mod.default).toBe("function")
+    const tools: ToolDef[] = []
+    ;(mod.default as (pi: unknown) => void)({
+      registerTool: (def: ToolDef) => tools.push(def),
+    })
+    return { tools }
+  }
+
+  test("both tools register, and execute() returns the object shape Pi can render", async () => {
+    const url = "http://127.0.0.1:9"
+    process.env.GH_ROUTER_HOOK_MCP_URL = url
+    process.env.GH_ROUTER_HOOK_NONCE = "nonce-abc"
+    process.env.GH_ROUTER_WORKSPACE = "/repo"
+    const captured: Captured[] = []
+    globalThis.fetch = (async (target: string, init: RequestInit) => {
+      captured.push({
+        tool: "(see body)",
+        url: String(target),
+        headers: init.headers as Record<string, string>,
+        body: JSON.parse(String(init.body)) as Captured["body"],
+      })
+      return new Response(
+        JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "HIT" }] } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )
+    }) as unknown as typeof globalThis.fetch
+    const { tools } = await load({ semanticReady: true })
+    expect(tools.map((t) => t.name)).toEqual(["code", "web"])
+    for (const tool of tools) {
+      // Pi's dispatch passes 4 args (`agent-loop.ts:832`: id, args, signal,
+      // onUpdate). A generated `execute` must tolerate all four and still
+      // return the envelope — a bare string here is the empty-result bug.
+      const result = await tool.execute("call-1", { query: "saveUser" }, undefined, () => {})
+      expect(result).toEqual({ content: [{ type: "text", text: "HIT" }], details: {}, isError: false })
+      // Pi renders `result.content ?? []`, so a non-empty text part is the
+      // property that decides whether the model sees anything at all.
+      expect(result.content.length).toBeGreaterThan(0)
+      expect(result.content[0]!.text.length).toBeGreaterThan(0)
+    }
+    expect(captured).toHaveLength(2)
+    expect(captured[0]!.url).toBe(`${url}/mcp/search`)
+    expect(captured[0]!.body.method).toBe("tools/call")
+    expect(captured[0]!.body.params.name).toBe("code")
+    expect(captured[1]!.body.params.name).toBe("web")
+    expect(captured[0]!.headers.authorization).toBe("Bearer nonce-abc")
+    expect(captured[0]!.headers["X-GH-Workspace"]).toBe("/repo")
+  })
+
+  test("every failure mode is an isError result, never a throw and never a bare string", async () => {
+    process.env.GH_ROUTER_HOOK_MCP_URL = "http://127.0.0.1:9"
+    process.env.GH_ROUTER_HOOK_NONCE = "nonce-abc"
+    const { tools } = await load({ semanticReady: true })
+    const code = tools.find((t) => t.name === "code")!
+
+    const cases: Array<{ label: string; respond: () => Response | Promise<Response> }> = [
+      { label: "non-200", respond: () => new Response("nope", { status: 500 }) },
+      {
+        label: "unreadable body",
+        respond: () => new Response("not json", { status: 200 }),
+      },
+      {
+        label: "json-rpc error",
+        respond: () =>
+          new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { message: "boom" } }), {
+            status: 200,
+          }),
+      },
+      {
+        label: "network throw",
+        respond: () => {
+          throw new Error("ECONNREFUSED")
+        },
+      },
+    ]
+    for (const entry of cases) {
+      globalThis.fetch = (async () => entry.respond()) as unknown as typeof globalThis.fetch
+      const result = await code.execute("call-2", { query: "x" })
+      expect({ label: entry.label, isError: result.isError }).toEqual({ label: entry.label, isError: true })
+      expect(result.content[0]!.type).toBe("text")
+      expect(result.content[0]!.text.length).toBeGreaterThan(0)
+      expect(result.content[0]!.text).toContain("code failed")
+      expect(result.details).toEqual({})
+    }
+  })
+
+  test("a launch with no hook channel reports unavailable instead of crashing", async () => {
+    delete process.env.GH_ROUTER_HOOK_MCP_URL
+    delete process.env.GH_ROUTER_HOOK_NONCE
+    const { tools } = await load({ semanticReady: true })
+    globalThis.fetch = (async () => {
+      throw new Error("fetch MUST NOT be called without a hook channel")
+    }) as unknown as typeof globalThis.fetch
+    const result = await tools[0]!.execute("call-3", { query: "x" })
+    expect(result.isError).toBe(true)
+    expect(result.content[0]!.text).toContain("search is unavailable")
+  })
+
+  test("both schemas are accepted by Pi's OWN argument validator", () => {
+    // The stub `pi` above accepts any schema object. Pi's loader requires one,
+    // and the model's arguments are run through this exact validator before
+    // `execute` is called — so prove the emitted JSON-schema literals pass it,
+    // not just that they are present in the source.
+    const src = buildPiSearchExtensionSource({ semanticReady: true })
+    // The literals are emitted verbatim into the source; re-declare them from
+    // the module's own emitted text so a future edit cannot drift the test.
+    const codeSchema = extractSchema(src, "CODE_PARAMETERS")
+    const webSchema = extractSchema(src, "WEB_PARAMETERS")
+
+    const validate = (name: string, parameters: unknown, args: Record<string, unknown>) =>
+      validateToolArguments(
+        { name, description: "", parameters } as unknown as Tool,
+        { type: "toolCall", id: "p", name, arguments: args } as unknown as ToolCall,
+      )
+
+    expect(validate("code", codeSchema, { query: "saveUser" })).toEqual({ query: "saveUser" })
+    expect(
+      validate("code", codeSchema, {
+        query: "x",
+        mode: "lexical",
+        file_glob: "src/**/*.ts",
+        limit: 20,
+        complete: true,
+        multiline: false,
+        scan: true,
+        pattern: "async fn",
+      }),
+    ).toMatchObject({ mode: "lexical", limit: 20, complete: true })
+    expect(validate("web", webSchema, { query: "hono 5 release" })).toEqual({
+      query: "hono 5 release",
+    })
+  })
+})
+
+describe("pi child search extension: descriptions", () => {
+  test("both `web` descriptions describe ranked results, never a grounded answer", () => {
+    // Two model-facing copies of the same tool: the child extension's and the
+    // `/mcp` group's. Neither had an assertion, so both could re-acquire the old
+    // lie ("answer text plus source URLs") — and a divergence BETWEEN the copies
+    // is the likeliest drift, since one is edited and the other forgotten.
+    const mcpWeb = NON_PERSONA_MCP_TOOLS.find((t) => t.toolNameHttp === "web")!
+    const childWeb = extractDescription(
+      buildPiSearchExtensionSource({ semanticReady: true }),
+      "Web search",
+    )
+    for (const [label, text] of [
+      ["/mcp web", mcpWeb.description],
+      ["child web", childWeb],
+    ] as const) {
+      expect({ label, ranked: /ranked results/i.test(text) }).toEqual({ label, ranked: true })
+      // Either wording of the same promise: a list of sources to cite.
+      expect({ label, refs: /reference/i.test(text) }).toEqual({ label, refs: true })
+      // The payload that no longer exists: there is no prose answer to return.
+      expect({ label, lie: /\banswer text\b/i.test(text) }).toEqual({ label, lie: false })
+    }
+    // Both point at the same division of labour: `code`/`rg` own this repo.
+    for (const text of [mcpWeb.description, childWeb]) {
+      expect(text).toMatch(/\bcode\b/)
+    }
+  })
+})
+
+/** Pull the `description:` string of the tool registered with `label`. */
+function extractDescription(src: string, label: string): string {
+  const at = src.indexOf(`label: ${JSON.stringify(label)}`)
+  expect(at).toBeGreaterThan(-1)
+  const start = src.indexOf("description: ", at)
+  expect(start).toBeGreaterThan(at)
+  const jsonStart = start + "description: ".length
+  // The description is emitted as a JSON string literal; walk it to its end.
+  let end = jsonStart + 1
+  let escaped = false
+  for (; end < src.length; end++) {
+    const ch = src[end]
+    if (escaped) {
+      escaped = false
+      continue
+    }
+    if (ch === "\\") {
+      escaped = true
+      continue
+    }
+    if (ch === '"') break
+  }
+  return JSON.parse(src.slice(jsonStart, end + 1)) as string
+}
+
+/** Pull `const <name> = { … };` out of the generated source and parse it. */
+function extractSchema(src: string, name: string): unknown {
+  const start = src.indexOf(`const ${name} = `)
+  expect(start).toBeGreaterThan(-1)
+  const from = start + `const ${name} = `.length
+  const end = src.indexOf("\n\n", from)
+  expect(end).toBeGreaterThan(from)
+  return JSON.parse(src.slice(from, end).trim().replace(/;$/, ""))
+}
 
 describe("pi agent files: search grant", () => {
   test("the extension is NOT under extensions/, where Pi auto-discovers it", () => {
@@ -180,5 +464,53 @@ describe("pi agent files: search grant", () => {
     // The -2 aliases derive from the same contract; a divergence here means one
     // of them picked up a literal.
     expect(buildPiAgentFiles("local")).toEqual(buildPiAgentFiles("local2"))
+  })
+
+  test("the child's ordering line follows the launch's engine, not a literal", () => {
+    // The regex above only pins the shared prefix. Both variants must reach the
+    // same conclusion the parent digest reaches for the same flag
+    // (`buildPiAppendSystem`: semanticReady → PI_SEARCH_ORDER_LINE, else the
+    // lexical sibling) — otherwise the common lexical-only launch tells every
+    // child to ask for meaning and read its own `lexical-fallback` as a miss.
+    for (const profileId of ["cheapest", "local"] as const) {
+      const semantic = buildPiAgentFiles(profileId, { semanticReady: true })["agents/explore.md"]!
+      const lexical = buildPiAgentFiles(profileId, { semanticReady: false })["agents/explore.md"]!
+      expect(semantic).toContain("semantic mode for intent")
+      expect(semantic).not.toContain("semantic is off on this launch")
+      expect(lexical).toContain("semantic is off on this launch")
+      expect(lexical).toContain("expected state, not a miss")
+      expect(lexical).not.toContain("semantic mode for intent")
+      // The default is the lexical variant for the same reason the digest
+      // defaults that way: `--search` is off unless asked for.
+      expect(buildPiAgentFiles(profileId)["agents/explore.md"]!).toBe(lexical)
+    }
+  })
+
+  test("the launcher's write and grant predicates cannot disagree", () => {
+    // Both builders are pinned above; what is not is the launch-side wiring that
+    // decides whether to call them at all. Re-deriving `peerSearchPublished` in
+    // a test would stay green through exactly the edit that breaks it (dropping
+    // `peersEnabled`, or reading `surfaces.search` — the PROSE flag, false by
+    // default), so this reads the launcher, the same way the dial-pin tests do.
+    const launcher = readFileSync(new URL("../src/pi.ts", import.meta.url), "utf8")
+    // Whitespace-insensitive: prettier reflows this launch block on any nearby
+    // edit, and a pin that breaks on a reformat teaches people to delete it.
+    const flat = launcher.replace(/\s+/g, " ")
+    // One predicate, used by BOTH the extension write and the grant.
+    expect(flat).toContain(
+      'const peerSearchPublished = peersEnabled && surfaces.groups.some((entry) => entry.group === "search")',
+    )
+    expect(flat).toContain("if (peerSearchPublished) {")
+    expect(flat).toContain("buildPiAgentFiles(profileId, { searchTools: true,")
+    // ...and the grant carries the same engine signal the digest does.
+    expect(flat).toContain("semanticReady: surfaces.codeSearch,")
+    // The extension is written at the same path the frontmatter points at, and
+    // with the same engine signal the digest uses.
+    expect(flat).toContain("path.join(mirror, PI_SEARCH_EXTENSION_PATH)")
+    expect(flat).toContain("buildPiSearchExtensionSource({ semanticReady: surfaces.codeSearch })")
+    // Peerless launches write neither the extension nor the agent files.
+    expect(flat).toContain(
+      ": peersEnabled ? buildPiAgentFiles(profileId, { searchTools: false }) : {}",
+    )
   })
 })

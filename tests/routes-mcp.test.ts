@@ -2311,11 +2311,16 @@ describe("/mcp web_search tool", () => {
    * request body's JSON-RPC method field.
    */
   function mockUpstreamMcp(opts: {
-    /** SSE inner-text JSON payload for tools/call success. */
-    inner?: {
-      text: { value: string; annotations?: Array<{ url_citation?: { title: string; url: string } }> | null }
-      bing_searches?: Array<unknown> | null
-    }
+    /**
+     * SSE inner-text JSON payload for tools/call success.
+     *
+     * Deliberately `unknown`, not the legacy `{text:{value,annotations}}`
+     * shape: the upstream tool changed to `search_result_groups` in the wild,
+     * and typing this parameter to the OLD shape made the new one a compile
+     * error — so every `/mcp` web test could only ever exercise the legacy arm,
+     * which is exactly the arm that was still working when the tool broke.
+     */
+    inner?: unknown
     /** Override tools/call HTTP status (200 = success path). */
     callStatus?: number
     /** Force the upstream tools/call to throw a generic error. */
@@ -2539,6 +2544,82 @@ describe("/mcp web_search tool", () => {
     }
     expect(result.isError).toBe(true)
     expect(result.content[0].text).toMatch(/^web failed:/i)
+  })
+
+  test("web_search renders the CURRENT (search_result_groups) payload through /mcp", async () => {
+    // The seam the split tests miss. `parseInnerWebSearch` is unit-tested for
+    // the new shape and the formatter is tested through the OLD shape, so
+    // nothing proved the composition the model actually receives. This is the
+    // path that was silently empty when the upstream switched payloads.
+    mockUpstreamMcp({
+      inner: {
+        search_result_groups: [
+          {
+            search_result_type: "webResults",
+            items: [
+              {
+                title: "Hono releases",
+                url: "https://github.com/honojs/hono/releases",
+                snippets: ["Hono v4.12.15 is the latest release."],
+              },
+              {
+                title: "hono - npm",
+                url: "https://www.npmjs.com/package/hono",
+                snippets: [],
+              },
+            ],
+          },
+        ],
+        error_message: null,
+        no_results_message: null,
+        cached: false,
+      },
+    })
+    const { status, json } = await rpc({
+      jsonrpc: "2.0",
+      id: 608,
+      method: "tools/call",
+      params: { name: "web", arguments: { query: "hono latest release" } },
+    })
+    expect(status).toBe(200)
+    const result = json.result as {
+      content: Array<{ type: string; text: string }>
+      isError?: boolean
+    }
+    expect(result.isError).toBeUndefined()
+    const text = result.content[0].text
+    // Rows, numbered and carrying their passages...
+    expect(text).toContain("1. Hono releases")
+    expect(text).toContain("https://github.com/honojs/hono/releases")
+    expect(text).toContain("Hono v4.12.15 is the latest release.")
+    expect(text).toContain("2. hono - npm")
+    // ...and the citation list the description promises.
+    expect(text).toContain("## References")
+    expect(text).toContain("https://www.npmjs.com/package/hono")
+  })
+
+  test("web_search surfaces a THIRD shape change as a tool error, not empty results", async () => {
+    // The 2026-05 failure signature, on the second shape. A payload that turns up
+    // in the wild and matches neither arm must reach the model as an error it
+    // can act on: the previous behaviour was `isError` unset with no content,
+    // which reads as "no results for this query".
+    mockUpstreamMcp({ inner: { mystery: true } })
+    const { json } = await rpc({
+      jsonrpc: "2.0",
+      id: 609,
+      method: "tools/call",
+      params: { name: "web", arguments: { query: "x" } },
+    })
+    const result = json.result as {
+      content: Array<{ text: string }>
+      isError?: boolean
+    }
+    expect(result.isError).toBe(true)
+    expect(result.content[0].text).toMatch(/^web failed:/i)
+    // Both arm names, so whoever reads the transcript can tell WHICH contract
+    // moved without reproducing the call.
+    expect(result.content[0].text).toContain("legacy")
+    expect(result.content[0].text).toContain("search_result_groups")
   })
 
   test("web_search counts against MAX_INFLIGHT_TOOLS_CALL (slot accounting symmetric with personas)", async () => {
