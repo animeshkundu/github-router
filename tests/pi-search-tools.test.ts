@@ -477,8 +477,56 @@ describe("pi agent files: search grant", () => {
     expect(buildPiAgentFiles("local")).toEqual(buildPiAgentFiles("local2"))
   })
 
-  test("the child's ordering line follows the launch's engine, not a literal", () => {
-    // The regex above only pins the shared prefix. Both variants must reach the
+  test("all three surfaces name the same engine for EVERY input, including the ones the launcher never sends", () => {
+    // Each builder takes the backend plus the legacy `semanticReady` boolean, so
+    // three independent ternaries have to agree on precedence. They did not: the
+    // child used "bluebird > (colbert || semanticReady) > plain" while the digest
+    // and the extension used "named backend wins, else semanticReady", so
+    // `{semanticReady: true, codeSearchBackend: "plain"}` produced a ColBERT child
+    // under a plain lead. Enumerating the whole cross product is the only form of
+    // this test that cannot drift, because the defect lived in inputs the real
+    // call sites do not produce today.
+    const armOf = (text: string, marks: [string, string, string]): string => {
+      const [bluebird, colbert, plain] = marks
+      return text.includes(bluebird) ? "bluebird" : text.includes(colbert) ? "colbert" : text.includes(plain) ? "plain" : "none"
+    }
+    const DIGEST: [string, string, string] = [
+      "indexes the repository in Azure DevOps",
+      "ranks the whole tree",
+      "answers lexically",
+    ]
+    const CHILD: [string, string, string] = [
+      "indexes the repository in Azure DevOps",
+      "`semantic` mode for intent",
+      "This launch answers lexically",
+    ]
+    const EXT: [string, string, string] = ["indexed in Azure DevOps", "via ColBERT", "lexical engine (BM25F"]
+    const booleans = [true, false, undefined] as const
+    const backends = ["colbert", "bluebird", "plain", undefined] as const
+    for (const semanticReady of booleans) {
+      for (const codeSearchBackend of backends) {
+        const opts = {
+          ...(semanticReady === undefined ? {} : { semanticReady }),
+          ...(codeSearchBackend === undefined ? {} : { codeSearchBackend }),
+        }
+        const label = JSON.stringify(opts)
+        const digest = armOf(buildPiAppendSystem("cheapest", { codeTool: true, ...opts }), DIGEST)
+        const child = armOf(buildPiAgentFiles("cheapest", { searchTools: true, ...opts })["agents/explore.md"]!, CHILD)
+        const extension = armOf(buildPiSearchExtensionSource(opts as { semanticReady: boolean }), EXT)
+        // `child: digest` and `extension: digest`, NOT `child` on both sides: a
+        // first draft of this line repeated the actual `child` value in the
+        // expectation, so it compared the value with itself and passed under a
+        // mutation that made exactly that child disagree with the digest.
+        expect({ label, child, extension }).toEqual({ label, child: digest, extension: digest })
+        // ...and the arm is the one the precedence rule names: an explicit
+        // backend always wins, and `semanticReady` only decides when it is absent.
+        const expected = codeSearchBackend ?? (semanticReady ? "colbert" : "plain")
+        expect({ label, digest, expected }).toEqual({ label, digest: expected, expected })
+      }
+    }
+  })
+
+  test("the child's ordering line follows the launch's engine, not a literal", () => {    // The regex above only pins the shared prefix. Both variants must reach the
     // same conclusion the parent digest reaches for the same flag
     // (`buildPiAppendSystem`: semanticReady → PI_SEARCH_ORDER_LINE, else the
     // lexical sibling) — otherwise the common lexical-only launch tells every

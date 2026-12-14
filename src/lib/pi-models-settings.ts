@@ -1777,11 +1777,16 @@ export function buildPiAgentFiles(
   // changes the ADVICE, not just the label: it has no local fallback, so a
   // failure is `source:"error"` and the fix is credentials or service, never
   // rewording. `plain` is a published tool with no index behind it.
+  //
+  // An explicitly named backend wins, and `semanticReady` keeps its old meaning
+  // (`true` -> ColBERT) only when no backend is named. That is the same
+  // precedence the digest and the extension use, so all three surfaces agree on
+  // every input rather than on the inputs the launcher happens to send.
   const backend: "colbert" | "bluebird" | "plain" = !searchTools
     ? "plain"
-    : opts.codeSearchBackend === "bluebird"
-      ? "bluebird"
-      : semanticReady || opts.codeSearchBackend === "colbert"
+    : opts.codeSearchBackend !== undefined
+      ? opts.codeSearchBackend
+      : semanticReady
         ? "colbert"
         : "plain"
   for (const role of piNativeRoles(profileId)) {
