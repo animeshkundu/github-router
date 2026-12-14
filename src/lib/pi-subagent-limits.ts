@@ -25,8 +25,10 @@
  *   CHILDREN of an async composite. `buildAsyncRunnerSteps` resolves a child's
  *   deadline as `a.defaultTimeoutMs ?? DEFAULT_ASYNC_TIMEOUT_MS` and never
  *   consults the config default, so a chain/parallel/workflow child would keep
- *   the 30-minute built-in while its parent ran for 3 hours. The frontmatter
- *   value wins for the child, and a per-call `timeoutMs` still wins over it.
+ *   the 30-minute built-in while its parent had NO deadline at all:
+ *   `resolveSingleAgentLaunchTimeout` deliberately leaves a composite async top
+ *   level unbounded even when `config.timeoutMs` is set. The frontmatter value
+ *   wins for the child, and a per-call `timeoutMs` still wins over it.
  */
 export const PI_SUBAGENT_DEFAULT_TIMEOUT_MS = 10_800_000
 
@@ -39,6 +41,38 @@ export const PI_SUBAGENT_CONFIG_PATH = "extensions/subagent/config.json"
  */
 export const PI_SUBAGENT_DEADLINE_FRONTMATTER =
   `timeoutMs: ${PI_SUBAGENT_DEFAULT_TIMEOUT_MS}`
+
+/**
+ * Per-run cap on logical children in one top-level run tree.
+ *
+ * pi-subagents admits 64 by default and then fails the dispatch with
+ * `RunFanoutLimitError`. One long lead run over a real codebase fans out past
+ * that, and the default would silently cap the WORK rather than the cost, so the
+ * launcher lifts it. `normalizeMaxSubagentSpawnsPerRun` accepts any positive
+ * integer, so there is no ceiling to overshoot.
+ *
+ * Be precise about what is left: DEPTH is bounded by `PI_SUBAGENT_MAX_DEPTH`
+ * (3), and `globalConcurrencyLimit` bounds concurrent top-level async load, but
+ * cumulative children per run and per session are UNCAPPED —
+ * `maxSubagentSpawnsPerSession` is unlimited by default and the launcher does
+ * not set it. A wide, deep fan-out is therefore a real runaway-cost surface;
+ * the AIC ledger is where it shows up.
+ */
+export const PI_SUBAGENT_MAX_SPAWNS_PER_RUN = 1_000_000
+
+/**
+ * The subagent limits the launch environment carries. Returned as one object so
+ * a test can assert on what the launcher actually exports instead of on source
+ * text — deleting a line here is a missing key, not a moved string.
+ */
+export function buildPiSubagentEnvVars(): Record<string, string> {
+  return {
+    // Lead -> General-Purpose -> reviewer -> Explore is 3 deep on balanced;
+    // the built-in nest guard (2) would fail the deepest edge closed.
+    PI_SUBAGENT_MAX_DEPTH: "3",
+    PI_SUBAGENT_MAX_SPAWNS_PER_RUN: String(PI_SUBAGENT_MAX_SPAWNS_PER_RUN),
+  }
+}
 
 /**
  * Merge our run deadline into any existing config, preserving every other

@@ -86,8 +86,12 @@ import {
   kustoToolsEnabled,
   workiqToolsEnabled,
 } from "./lib/mcp-capabilities"
-import { resolvePiSurfaces, writePiMcpJson } from "./lib/pi-mcp-config"
-import { buildPiSubagentConfig, PI_SUBAGENT_CONFIG_PATH } from "./lib/pi-subagent-limits"
+import { piSearchPublishState, resolvePiSurfaces, writePiMcpJson } from "./lib/pi-mcp-config"
+import {
+  buildPiSubagentConfig,
+  buildPiSubagentEnvVars,
+  PI_SUBAGENT_CONFIG_PATH,
+} from "./lib/pi-subagent-limits"
 import {
   formatBalancedPrerequisiteFailure,
   formatCheapestPrerequisiteFailure,
@@ -738,24 +742,27 @@ export const pi = defineCommand({
       // foreign `reviewer` or `/review` can never land on the router's copy,
       // and the reservation is against this launch's real output rather than
       // a stale mirror copy from the previous one.
-      // `searchTools` mirrors the group list the MCP writer below publishes: a
-      // profile whose allow-list withholds `search` gets no `gh-router-search`
-      // server, so granting the child tools that call it would be a dead
-      // pointer. Peerless launches write no agent files at all.
-      const peerSearchPublished =
-        peersEnabled && surfaces.groups.some((entry) => entry.group === "search")
-      const routerAgentFiles = peerSearchPublished
+      // One predicate set for "this launch publishes the `search` group",
+      // derived from the group list the MCP writer actually emits. The three
+      // surfaces that name `code` — the child grants, the child extension, the
+      // lead digest — all read it here, so none of them can describe a tool this
+      // launch did not publish. (The digest used to hard-code `codeTool: true`
+      // on the false premise that `push("search")` is unconditional; `push`
+      // returns early when the profile's allow-list withholds the group.)
+      // Peerless launches write no agent files and no extension at all.
+      const searchState = piSearchPublishState(surfaces, peersEnabled)
+      const routerAgentFiles = searchState.peerSearchPublished
         ? buildPiAgentFiles(profileId, {
             searchTools: true,
             // Same signal the digest below uses to pick its ordering variant:
             // the child's own steer must not claim a semantic index this launch
             // never provisioned.
-            semanticReady: surfaces.codeSearch,
+            semanticReady: searchState.semanticReady,
           })
         : peersEnabled
           ? buildPiAgentFiles(profileId, { searchTools: false })
           : {}
-      if (peerSearchPublished) {
+      if (searchState.peerSearchPublished) {
         // Child-only search tools. Written OUTSIDE `extensions/` on purpose:
         // Pi auto-discovers every `<agent dir>/extensions/<name>/index.ts` into
         // the parent session, and this package must exist only for children
@@ -764,7 +771,7 @@ export const pi = defineCommand({
         // this job on Pi 1.10.
         await writeTextFile(
           path.join(mirror, PI_SEARCH_EXTENSION_PATH),
-          buildPiSearchExtensionSource({ semanticReady: surfaces.codeSearch }),
+          buildPiSearchExtensionSource({ semanticReady: searchState.semanticReady }),
         )
       }
       const routerSkills = buildPiSkills({ profileId, peers: peersEnabled, swe: sweEnabled, search: searchEnabled })
@@ -792,12 +799,12 @@ export const pi = defineCommand({
         path.join(mirror, "APPEND_SYSTEM.md"),
         buildPiAppendSystem(profileId, {
           peers: peersEnabled,
-          // Unconditional: `resolvePiSurfaces` pushes the `search` group on every
-          // launch, so the `code` tool is always in the roster and its ordering
-          // always deserves a line. `semanticReady` is the narrower question of
-          // which engine will answer it, and only picks the variant.
-          codeTool: true,
-          semanticReady: surfaces.codeSearch,
+          // Not unconditional: `code` only deserves an ordering line when this
+          // launch actually publishes the `search` group. Naming a tool absent
+          // from the roster is a dead pointer. `semanticReady` is the narrower
+          // question of which engine will answer it, and only picks the variant.
+          codeTool: searchState.codeTool,
+          semanticReady: searchState.semanticReady,
           bridge: bridgeActive,
         }),
       )
@@ -1152,20 +1159,13 @@ export const pi = defineCommand({
           // not — only the launcher knows where the caller actually is.
           GH_ROUTER_WORKSPACE: process.cwd(),
           // Balanced nests reviewer→Explore under General-Purpose, i.e.
-          // lead→General-Purpose→reviewer→Explore (3 deep); the default
-          // nesting guard is 2 and would fail the deepest edge closed.
+          // lead→General-Purpose→reviewer→Explore (3 deep); the default nesting
+          // guard is 2 and would fail the deepest edge closed. The per-run child
+          // ADMISSION cap rides the same object; see `pi-subagent-limits.ts` for
+          // what still bounds a fan-out and what does not.
           // The RUN DEADLINE is deliberately not an env var here (0.90.0 reads
           // none); it lives in the generated extensions/subagent/config.json.
-          PI_SUBAGENT_MAX_DEPTH: "3",
-          // pi-subagents admits at most 64 logical children per top-level run
-          // tree and then fails the dispatch with RunFanoutLimitError. One
-          // long lead run over this codebase fans out far past 64, and the
-          // default would silently cap the work rather than the cost. The
-          // nesting depth above and the per-session budget are the real
-          // guards; this one only removes a ceiling that has no operator
-          // behind it. `normalizeMaxSubagentSpawnsPerRun` takes any positive
-          // integer, so there is no ceiling to overshoot.
-          PI_SUBAGENT_MAX_SPAWNS_PER_RUN: "1000000",
+          ...buildPiSubagentEnvVars(),
           ...(aicLedgerEnv ? { [AIC_LEDGER_ENV]: aicLedgerEnv } : {}),
           ...(aicStatusCommandEnv
             ? { [PI_STATUS_COMMAND_ENV]: aicStatusCommandEnv }

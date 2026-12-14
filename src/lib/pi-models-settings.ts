@@ -2151,7 +2151,7 @@ export function buildPiAppendSystem(
     lines.push(
       `- Delegate FREELY to Explore for discovery and General-Purpose for scoped work.`,
       `- Call subagent directly (agent + task). Children run in the background by default, so fan out independent work in one turn and collect the results; pass \`async: false\` only when you must block on that launch.`,
-      `- A subagent run's default deadline is 3 hours, and so is each fan-out child's; pass \`timeoutMs\` (alias \`maxRuntimeMs\`) on the dispatch to override it in either direction.`,
+      `- A subagent run's default deadline is 3 hours, and so is each fan-out child's, but a \`chain\`/\`parallel\`/\`workflow\` parent runs unbounded; pass \`timeoutMs\` (alias \`maxRuntimeMs\`) on the dispatch to bound that parent or to override the default in either direction.`,
       isBalancedFamily(profileId)
         ? `- Send work to reviewer ONLY when the change alters behavior.`
         : `- Send finished work to reviewer for assessment.`,

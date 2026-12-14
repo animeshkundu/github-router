@@ -34,12 +34,14 @@ const RpcSchema = z.object({
  * The answer shape the MCP `web_search` tool originally returned: a grounded
  * prose answer plus `url_citation` annotations.
  *
- * KEPT AS THE FIRST ARM. The server changed shape once already (see
- * `SearchGroupsInnerSchema`), and the change was silent on every caller — each
- * one catches `searchWeb` failures and continues without results, so a shape
- * error degraded `web` to "works, returns nothing" with only a `consola.warn`.
- * Accepting both arms costs one `safeParse` and means the next upstream flip
- * back cannot re-break the tool.
+ * ACCEPTED, AND DISPATCHED ON PRESENCE. The server changed shape once already
+ * (see `SearchGroupsInnerSchema`), and the change was silent on every caller —
+ * each one catches `searchWeb` failures and continues without results, so a
+ * shape error degraded `web` to "works, returns nothing" with only a
+ * `consola.warn`. Keeping both shapes means the next upstream flip back cannot
+ * re-break the tool; `parseInnerWebSearch` picks between them by whether
+ * `search_result_groups` is an ARRAY, not by which schema happens to parse
+ * first, so a future union of the two cannot be silently half-read.
  */
 const LegacyInnerSchema = z.object({
   text: z.object({
@@ -237,16 +239,31 @@ function formatSearchGroupItem(
  * Turn whichever inner payload the MCP `web_search` tool returned into the one
  * `{content, references}` contract `searchWeb` has always exposed.
  *
- * Two arms, tried in order. When NEITHER parses the message still names the
- * schema failures, because that string is the only signal an operator gets:
- * every caller catches the throw and continues without web results.
+ * Two shapes, dispatched by PRESENCE of `search_result_groups`, not by parse
+ * order. Order-dependence is a silent-misread hazard: `LegacyInnerSchema` only
+ * requires `text.value`, so a future payload carrying both a generated
+ * `text.value` AND ranked `search_result_groups` would be claimed by whichever
+ * arm ran first and return prose with `references: []` — the exact
+ * silent-empty failure this parser exists to end. `Array.isArray` (not `in` and
+ * not a truthiness check) means a payload that renames the field still falls to
+ * the legacy arm and still reports the renamed key by name.
+ *
+ * When NEITHER matches, the message names both schema failures in full, because
+ * that string is the only signal an operator gets: every caller catches the
+ * throw and continues without web results.
  */
 function parseInnerWebSearch(
   innerRaw: unknown,
   callRes: Response,
 ): WebSearchResult & { shape: "legacy" | "search-groups" } {
   const legacy = LegacyInnerSchema.safeParse(innerRaw)
-  if (legacy.success) {
+  // A ranked payload ALSO carries `text` on some responses, so the presence of
+  // the groups array — not the success of the first arm — decides the shape.
+  const looksLikeGroups =
+    innerRaw !== null
+    && typeof innerRaw === "object"
+    && Array.isArray((innerRaw as { search_result_groups?: unknown }).search_result_groups)
+  if (legacy.success && !looksLikeGroups) {
     const references: Array<{ title: string; url: string }> = []
     for (const ann of legacy.data.text.annotations ?? []) {
       const cite = ann.url_citation
@@ -259,10 +276,13 @@ function parseInnerWebSearch(
 
   const groups = SearchGroupsInnerSchema.safeParse(innerRaw)
   if (!groups.success) {
-    const describe = (error: z.ZodError) =>
-      error.issues
-        .map((i) => `${i.path.join(".")}: ${i.message}`)
-        .join("; ")
+    const describe = (error: z.ZodError | undefined) =>
+      error === undefined
+        ? // The legacy arm matched but lost the dispatch to a groups-shaped
+          // payload that then failed its own schema. Say so, do not print
+          // "undefined" where an operator expects a reason.
+          "schema matched, but the payload was dispatched to the groups arm"
+        : error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")
     throw new HTTPError(
       `MCP web_search: inner content shape changed (legacy: ${describe(legacy.error)} | search_result_groups: ${describe(groups.error)})`,
       callRes,

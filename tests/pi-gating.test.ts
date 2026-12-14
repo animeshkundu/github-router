@@ -785,7 +785,7 @@ describe("pi digest: batch independent calls and bound slow ones", () => {
     // else crept in. Deliberately a DELTA against the same profile with the
     // option off, not a magic absolute: it catches an accidental extra line or
     // a run-away clause without pinning the whole digest's wording.
-    // Raised from 960 to 1300: the shared EXPLAIN_PLAINLY_LINE adds 341 bytes
+    // Raised from 960 to 1300: the shared EXPLAIN_PLAINLY_LINE adds 338 bytes
     // (plus its newline) to BOTH sides of this delta, so the old bound no
     // longer describes the three option-gated lines it is meant to police.
     // Later peers-gated additions (the subagent deadline line) land on both

@@ -550,6 +550,25 @@ test("searchWeb renders the search_result_groups shape as text + references", as
   expect(result.content).not.toContain("null")
 })
 
+test("a payload carrying BOTH shapes resolves to the ranked one", async () => {
+  // The reason the dispatch is by presence and not by parse order. A future
+  // upstream payload that keeps a generated `text.value` AND ships ranked groups
+  // would, under a first-arm-wins parser, be read as legacy: prose plus an empty
+  // reference list — the silent-empty failure class this parser exists to end.
+  const both = {
+    ...searchGroupsOk,
+    text: { value: "A generated summary that must NOT win.", annotations: null },
+  }
+  const { fn } = makeMcpMock({ callEvents: sseWithInner(both) })
+  // @ts-expect-error - mock fetch
+  globalThis.fetch = fn
+
+  const result = await searchWeb("query")
+  expect(result.content).not.toContain("must NOT win")
+  expect(result.content).toContain("https://docs.github.com/copilot/concepts/rate-limits")
+  expect(result.references.length).toBeGreaterThan(0)
+})
+
 test("searchWeb dedupes repeated URLs across search_result_groups", async () => {
   const dup = {
     search_result_groups: [
@@ -667,6 +686,34 @@ test("a nested shape change is an error, not 'no results'", async () => {
     expect((caught as HTTPError).message).toContain("inner content shape changed")
     expect((caught as HTTPError).message).toContain("search_result_groups:")
   }
+})
+
+test("a payload with BOTH shapes whose groups arm is broken names why legacy lost", async () => {
+  // The dispatch is by presence, so a groups-shaped payload that also carries a
+  // usable `text.value` is routed to the groups arm. When THAT arm fails, the
+  // error message must still explain itself: printing "legacy: undefined" would
+  // tell an operator the legacy schema failed when it actually matched.
+  const { fn } = makeMcpMock({
+    callEvents: sseWithInner({
+      text: { value: "a summary", annotations: null },
+      search_result_groups: [{ search_result_type: "webResults" }],
+    }),
+  })
+  // @ts-expect-error - mock fetch
+  globalThis.fetch = fn
+
+  let caught: unknown
+  try {
+    await searchWeb("query")
+  } catch (e) {
+    caught = e
+  }
+  expect(caught).toBeInstanceOf(HTTPError)
+  const msg = (caught as HTTPError).message
+  expect(msg).toContain("inner content shape changed")
+  expect(msg).toContain("dispatched to the groups arm")
+  expect(msg).not.toContain("legacy: undefined")
+  expect(msg).toContain("search_result_groups:")
 })
 
 test("an empty items array is still a genuine 'no results'", async () => {

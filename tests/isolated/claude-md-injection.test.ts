@@ -1216,7 +1216,7 @@ test("profile:'max' partitions policy from its resident roster and gated invento
   expect(snippet).toContain("mcp__decide__stand_in")
   expect(snippet).toContain("mcp__fleet__*")
   expect(snippet).toContain("artifact_*")
-  // Both budgets gain 341 bytes (plus two newlines): the shared
+  // Both budgets gain 338 bytes (plus two newlines): the shared
   // EXPLAIN_PLAINLY_LINE is appended to the max digest and directive too.
   expect(Buffer.byteLength(`${digest}\n\n${summary}`)).toBeLessThanOrEqual(3_161)
   expect(Buffer.byteLength(`${directive}\n\n${snippet}`)).toBeLessThanOrEqual(4_624)

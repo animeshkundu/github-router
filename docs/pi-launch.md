@@ -185,8 +185,11 @@ a generated `<mirror>/extensions/subagent/config.json` holding the same value
 reaches foreground launches of every shape and a plain single-agent async run,
 but `buildAsyncRunnerSteps` resolves a runner child's deadline as
 `a.defaultTimeoutMs ?? DEFAULT_ASYNC_TIMEOUT_MS` and never consults the config
-default, so without the frontmatter a chain/parallel/workflow child would keep
-the built-in 30 minutes while its parent ran for three hours. A per-call
+default, so without the frontmatter a chain/parallel/workflow runner child would
+keep the built-in 30 minutes while its composite parent had NO deadline at all
+(`resolveSingleAgentLaunchTimeout` deliberately leaves a composite async top
+level unbounded, even when a config default exists). The frontmatter gives the
+children three hours. A per-call
 `timeoutMs`/`maxRuntimeMs` still wins over both, in either direction, which is
 the lead's override.
 `contact_supervisor`

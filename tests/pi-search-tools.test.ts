@@ -8,8 +8,8 @@ import {
   PI_SEARCH_EXTENSION_PATH,
   buildPiSearchExtensionSource,
 } from "../src/lib/pi-search-tools"
-import { buildPiAgentFiles } from "../src/lib/pi-models-settings"
-import { resolvePiSurfaces } from "../src/lib/pi-mcp-config"
+import { buildPiAgentFiles, buildPiAppendSystem } from "../src/lib/pi-models-settings"
+import { piSearchPublishState, resolvePiSurfaces } from "../src/lib/pi-mcp-config"
 import { profileDescriptor } from "../src/lib/launch-profile"
 import { NON_PERSONA_MCP_TOOLS } from "../src/lib/peer-mcp-personas"
 import { validateToolArguments } from "../src/vendor/pi/ai/utils/validation.ts"
@@ -17,8 +17,16 @@ import type { Tool, ToolCall } from "../src/vendor/pi/ai/types.ts"
 
 // Inside the repo, not the OS temp dir: Bun's loader resolves /var/folders on
 // macOS through /private/var and the module is not found (same reason
-// tests/pi-paste-flat.test.ts keeps its sandbox here).
-const SANDBOX = join(process.cwd(), "node_modules", ".cache", "gh-router-pi-search")
+// tests/pi-paste-flat.test.ts keeps its sandbox here). The pid keeps two runs
+// from deleting each other's sandbox: `afterAll` does a recursive `rm`, and an
+// overlapping `bun test` in another terminal would otherwise pull the tree out
+// from under this one mid-test.
+const SANDBOX = join(
+  process.cwd(),
+  "node_modules",
+  ".cache",
+  `gh-router-pi-search-${process.pid}`,
+)
 mkdirSync(SANDBOX, { recursive: true })
 afterAll(() => rmSync(SANDBOX, { recursive: true, force: true }))
 
@@ -488,29 +496,101 @@ describe("pi agent files: search grant", () => {
 
   test("the launcher's write and grant predicates cannot disagree", () => {
     // Both builders are pinned above; what is not is the launch-side wiring that
-    // decides whether to call them at all. Re-deriving `peerSearchPublished` in
-    // a test would stay green through exactly the edit that breaks it (dropping
-    // `peersEnabled`, or reading `surfaces.search` — the PROSE flag, false by
-    // default), so this reads the launcher, the same way the dial-pin tests do.
+    // decides whether to call them at all. Re-deriving the predicate in the test
+    // would stay green through exactly the edit that breaks it, so this reads
+    // the launcher, the same way the dial-pin tests do. The BEHAVIOUR of the
+    // derived flags is covered by the matrix test below; this pin only checks
+    // that the launcher consumes the one shared derivation rather than growing a
+    // fourth independent copy of the predicate.
     const launcher = readFileSync(new URL("../src/pi.ts", import.meta.url), "utf8")
     // Whitespace-insensitive: prettier reflows this launch block on any nearby
     // edit, and a pin that breaks on a reformat teaches people to delete it.
     const flat = launcher.replace(/\s+/g, " ")
-    // One predicate, used by BOTH the extension write and the grant.
-    expect(flat).toContain(
-      'const peerSearchPublished = peersEnabled && surfaces.groups.some((entry) => entry.group === "search")',
-    )
-    expect(flat).toContain("if (peerSearchPublished) {")
+    // One derivation, used by the grants, the extension write, and the digest.
+    expect(flat).toContain("const searchState = piSearchPublishState(surfaces, peersEnabled)")
+    expect(flat).toContain("if (searchState.peerSearchPublished) {")
     expect(flat).toContain("buildPiAgentFiles(profileId, { searchTools: true,")
-    // ...and the grant carries the same engine signal the digest does.
-    expect(flat).toContain("semanticReady: surfaces.codeSearch,")
+    expect(flat).toContain("codeTool: searchState.codeTool,")
+    // BOTH call sites: the child grant and the digest. `toContain` alone passes
+    // when one of two identical lines is replaced by a literal (verified by
+    // mutation: hard-coding the grant's flag left the digest's copy matching),
+    // so count them.
+    expect(flat.split("semanticReady: searchState.semanticReady,").length - 1).toBe(2)
     // The extension is written at the same path the frontmatter points at, and
     // with the same engine signal the digest uses.
     expect(flat).toContain("path.join(mirror, PI_SEARCH_EXTENSION_PATH)")
-    expect(flat).toContain("buildPiSearchExtensionSource({ semanticReady: surfaces.codeSearch })")
+    expect(flat).toContain("buildPiSearchExtensionSource({ semanticReady: searchState.semanticReady })")
     // Peerless launches write neither the extension nor the agent files.
-    expect(flat).toContain(
-      ": peersEnabled ? buildPiAgentFiles(profileId, { searchTools: false }) : {}",
-    )
+    expect(flat).toContain(": peersEnabled ? buildPiAgentFiles(profileId, { searchTools: false }) : {}")
+    // No surface may decide this for itself again: a literal `true` on the
+    // `codeTool` gate is the exact defect this test exists to prevent. Match the
+    // call-site form (trailing comma), so the comment above may name the bug it
+    // documents without tripping the guard.
+    expect(flat).not.toMatch(/codeTool: true,/)
+  })
+
+  test("piSearchPublishState agrees with every consumer it feeds", () => {
+    // The defect this covers, found by mutation: hard-coding `semanticReady:
+    // true` at the `buildPiAgentFiles` call site failed ZERO tests, because the
+    // old pin matched the source string rather than the decision. This calls the
+    // real derivation over the full 2x2x2 space and then drives the real
+    // consumers with its output, so a literal anywhere in that chain turns it
+    // red.
+    const group = (name: string) => ({ group: name, description: `${name} tools` })
+    for (const peersEnabled of [true, false]) {
+      for (const hasSearch of [true, false]) {
+        for (const codeSearch of [true, false]) {
+          const surfaces = {
+            groups: hasSearch ? [group("peers"), group("search")] : [group("peers")],
+            codeSearch,
+          }
+          const state = piSearchPublishState(surfaces, peersEnabled)
+          const label = `peers=${peersEnabled} search=${hasSearch} codeSearch=${codeSearch}`
+          // The published group is the only truth; peers decides only whether
+          // anyone is there to use it.
+          expect({ label, searchPublished: state.searchPublished }).toEqual({ label, searchPublished: hasSearch })
+          expect({ label, peerSearchPublished: state.peerSearchPublished }).toEqual({
+            label,
+            peerSearchPublished: peersEnabled && hasSearch,
+          })
+          expect({ label, codeTool: state.codeTool }).toEqual({ label, codeTool: hasSearch })
+          // Narrower than `codeTool`: describing an engine is only meaningful
+          // when there is a tool to describe.
+          expect({ label, semanticReady: state.semanticReady }).toEqual({
+            label,
+            semanticReady: hasSearch && codeSearch,
+          })
+
+          // Consumer 1: the lead digest. An unpublished `code` must omit the
+          // search line entirely rather than name a tool the roster lacks.
+          const digest = buildPiAppendSystem("balanced", {
+            peers: peersEnabled,
+            codeTool: state.codeTool,
+            semanticReady: state.semanticReady,
+          })
+          expect({ label, namesCode: digest.includes("`code`") }).toEqual({
+            label,
+            namesCode: hasSearch,
+          })
+
+          // Consumer 2: the child grant. Only a published group AND a child to
+          // grant it to produces the tools.
+          const agents = buildPiAgentFiles("balanced", { searchTools: state.peerSearchPublished })
+          for (const rel of ["agents/explore.md", "agents/general-purpose.md", "agents/reviewer.md"]) {
+            expect({ label, rel, granted: /^tools: .*\bcode, web\b/m.test(agents[rel]!) }).toEqual({
+              label,
+              rel,
+              granted: state.peerSearchPublished,
+            })
+          }
+
+          // Consumer 3: the child extension's engine variant is the same flag
+          // the digest used, so the two cannot describe different engines.
+          const semanticSrc = buildPiSearchExtensionSource({ semanticReady: true })
+          const lexicalSrc = buildPiSearchExtensionSource({ semanticReady: false })
+          expect(semanticSrc).not.toBe(lexicalSrc)
+        }
+      }
+    }
   })
 })

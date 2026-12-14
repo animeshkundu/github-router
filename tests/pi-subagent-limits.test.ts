@@ -7,6 +7,7 @@ import {
   PI_SUBAGENT_DEADLINE_FRONTMATTER,
   PI_SUBAGENT_DEFAULT_TIMEOUT_MS,
   buildPiSubagentConfig,
+  buildPiSubagentEnvVars,
 } from "~/lib/pi-subagent-limits"
 import { buildPiAgentFiles } from "~/lib/pi-models-settings"
 
@@ -115,11 +116,30 @@ describe("pi-subagents generated run deadline", () => {
   test("the launcher raises the per-run child admission cap", () => {
     // pi-subagents admits 64 logical children per top-level run tree and then
     // fails the dispatch with RunFanoutLimitError. A long lead run fans out
-    // past that, so the launcher lifts it. Read from source, whitespace
-    // flattened, so deleting the env line cannot keep this green.
+    // past that, so the launcher lifts it. Asserted on the exported builder, not
+    // on launcher source text: the previous pin matched a string, so it passed
+    // even when the value was never wired anywhere. A missing key is now a real
+    // failure.
+    const env = buildPiSubagentEnvVars()
+    expect(env.PI_SUBAGENT_MAX_SPAWNS_PER_RUN).toBe("1000000")
+    // pi-subagents parses it with the same positive-integer rule the config
+    // default uses; a non-numeric or zero value would be silently ignored and
+    // the 64 ceiling would come back.
+    const parsed = Number(env.PI_SUBAGENT_MAX_SPAWNS_PER_RUN)
+    expect(Number.isInteger(parsed)).toBe(true)
+    expect(parsed).toBeGreaterThan(64)
+    // Depth must stay 3: balanced nests lead -> General-Purpose -> reviewer ->
+    // Explore, and the built-in guard is 2.
+    expect(env.PI_SUBAGENT_MAX_DEPTH).toBe("3")
+  })
+
+  test("the launcher actually spreads those env vars into the child", () => {
+    // The value lives in one exported object; this checks the launcher consumes
+    // it rather than growing its own copy again (the defect the string pin hid).
     const launcher = readFileSync(new URL("../src/pi.ts", import.meta.url), "utf8")
       .replace(/\s+/g, " ")
-    expect(launcher).toContain('PI_SUBAGENT_MAX_SPAWNS_PER_RUN: "1000000",')
+    expect(launcher).toContain("...buildPiSubagentEnvVars(),")
+    expect(launcher).not.toContain('PI_SUBAGENT_MAX_SPAWNS_PER_RUN: "1000000"')
   })
 
   test("the launcher writes the merged config at that path", () => {
