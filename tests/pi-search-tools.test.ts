@@ -518,11 +518,16 @@ describe("pi agent files: search grant", () => {
     // when one of two identical lines is replaced by a literal (verified by
     // mutation: hard-coding the grant's flag left the digest's copy matching),
     // so count them.
-    expect(flat.split("semanticReady: searchState.semanticReady,").length - 1).toBe(2)
+    // THREE call sites now: the child grant, the extension write, and the
+    // digest. `toContain` alone passes when one of several identical lines is
+    // replaced by a literal (verified by mutation: hard-coding the grant's flag
+    // left the digest's copy matching), so count them.
+    expect(flat.split("semanticReady: searchState.semanticReady,").length - 1).toBe(3)
     // The extension is written at the same path the frontmatter points at, and
-    // with the same engine signal the digest uses.
+    // with the same engine signal the digest uses. `codeSearchBackend` is now
+    // the third arm, so it rides all three call sites too.
     expect(flat).toContain("path.join(mirror, PI_SEARCH_EXTENSION_PATH)")
-    expect(flat).toContain("buildPiSearchExtensionSource({ semanticReady: searchState.semanticReady })")
+    expect(flat.split("codeSearchBackend: searchState.codeSearchBackend,").length - 1).toBe(3)
     // Peerless launches write neither the extension nor the agent files.
     expect(flat).toContain(": peersEnabled ? buildPiAgentFiles(profileId, { searchTools: false }) : {}")
     // No surface may decide this for itself again: a literal `true` on the
@@ -536,62 +541,107 @@ describe("pi agent files: search grant", () => {
     // The defect this covers, found by mutation: hard-coding `semanticReady:
     // true` at the `buildPiAgentFiles` call site failed ZERO tests, because the
     // old pin matched the source string rather than the decision. This calls the
-    // real derivation over the full 2x2x2 space and then drives the real
-    // consumers with its output, so a literal anywhere in that chain turns it
-    // red.
+    // real derivation over the full space and then drives the real consumers
+    // with its output, so a literal anywhere in that chain turns it red.
+    //
+    // The space is 2x2x2x2 because the engine is a THREE-arm choice, not a
+    // boolean: Bluebird, ColBERT, and plain lexical each get different prose,
+    // and a published-but-unbacked seam must fall back to plain rather than
+    // describe a remote index nothing routed to.
     const group = (name: string) => ({ group: name, description: `${name} tools` })
     for (const peersEnabled of [true, false]) {
       for (const hasSearch of [true, false]) {
         for (const codeSearch of [true, false]) {
-          const surfaces = {
-            groups: hasSearch ? [group("peers"), group("search")] : [group("peers")],
-            codeSearch,
-          }
-          const state = piSearchPublishState(surfaces, peersEnabled)
-          const label = `peers=${peersEnabled} search=${hasSearch} codeSearch=${codeSearch}`
-          // The published group is the only truth; peers decides only whether
-          // anyone is there to use it.
-          expect({ label, searchPublished: state.searchPublished }).toEqual({ label, searchPublished: hasSearch })
-          expect({ label, peerSearchPublished: state.peerSearchPublished }).toEqual({
-            label,
-            peerSearchPublished: peersEnabled && hasSearch,
-          })
-          expect({ label, codeTool: state.codeTool }).toEqual({ label, codeTool: hasSearch })
-          // Narrower than `codeTool`: describing an engine is only meaningful
-          // when there is a tool to describe.
-          expect({ label, semanticReady: state.semanticReady }).toEqual({
-            label,
-            semanticReady: hasSearch && codeSearch,
-          })
-
-          // Consumer 1: the lead digest. An unpublished `code` must omit the
-          // search line entirely rather than name a tool the roster lacks.
-          const digest = buildPiAppendSystem("balanced", {
-            peers: peersEnabled,
-            codeTool: state.codeTool,
-            semanticReady: state.semanticReady,
-          })
-          expect({ label, namesCode: digest.includes("`code`") }).toEqual({
-            label,
-            namesCode: hasSearch,
-          })
-
-          // Consumer 2: the child grant. Only a published group AND a child to
-          // grant it to produces the tools.
-          const agents = buildPiAgentFiles("balanced", { searchTools: state.peerSearchPublished })
-          for (const rel of ["agents/explore.md", "agents/general-purpose.md", "agents/reviewer.md"]) {
-            expect({ label, rel, granted: /^tools: .*\bcode, web\b/m.test(agents[rel]!) }).toEqual({
+          for (const codeSearchBackend of ["colbert", "bluebird"] as const) {
+            const surfaces = {
+              groups: hasSearch ? [group("peers"), group("search")] : [group("peers")],
+              codeSearch,
+              codeSearchBackend,
+            }
+            const state = piSearchPublishState(surfaces, peersEnabled)
+            const label = `peers=${peersEnabled} search=${hasSearch} codeSearch=${codeSearch} backend=${codeSearchBackend}`
+            // The published group is the only truth; peers decides only whether
+            // anyone is there to use it.
+            expect({ label, searchPublished: state.searchPublished }).toEqual({ label, searchPublished: hasSearch })
+            expect({ label, peerSearchPublished: state.peerSearchPublished }).toEqual({
               label,
-              rel,
-              granted: state.peerSearchPublished,
+              peerSearchPublished: peersEnabled && hasSearch,
             })
-          }
+            expect({ label, codeTool: state.codeTool }).toEqual({ label, codeTool: hasSearch })
+            // Narrower than `codeTool`: describing an engine is only meaningful
+            // when there is a tool to describe.
+            expect({ label, semanticReady: state.semanticReady }).toEqual({
+              label,
+              semanticReady: hasSearch && codeSearch,
+            })
+            // The third arm: no index behind the tool means the plain lexical
+            // prose, whatever `codeSearchBackend` claims.
+            expect({ label, codeSearchBackend: state.codeSearchBackend }).toEqual({
+              label,
+              codeSearchBackend: hasSearch && codeSearch ? codeSearchBackend : "plain",
+            })
 
-          // Consumer 3: the child extension's engine variant is the same flag
-          // the digest used, so the two cannot describe different engines.
-          const semanticSrc = buildPiSearchExtensionSource({ semanticReady: true })
-          const lexicalSrc = buildPiSearchExtensionSource({ semanticReady: false })
-          expect(semanticSrc).not.toBe(lexicalSrc)
+            const opts = {
+              semanticReady: state.semanticReady,
+              codeSearchBackend: state.codeSearchBackend,
+            }
+
+            // Consumer 1: the lead digest. An unpublished `code` must omit the
+            // search line entirely rather than name a tool the roster lacks.
+            const digest = buildPiAppendSystem("balanced", {
+              peers: peersEnabled,
+              codeTool: state.codeTool,
+              ...opts,
+            })
+            expect({ label, namesCode: digest.includes("`code`") }).toEqual({
+              label,
+              namesCode: hasSearch,
+            })
+            // ...and it names the right ENGINE. Three mutually exclusive lines,
+            // so a digest that says "Azure DevOps" on a ColBERT launch fails.
+            const engineIn = (text: string) =>
+              text.includes("indexes the repository in Azure DevOps")
+                ? "bluebird"
+                : text.includes("ranks the whole tree")
+                  ? "colbert"
+                  : text.includes("answers lexically")
+                    ? "plain"
+                    : "none"
+            expect({ label, digestEngine: engineIn(digest) }).toEqual({
+              label,
+              digestEngine: hasSearch ? state.codeSearchBackend : "none",
+            })
+
+            // Consumer 2: the child grant. Only a published group AND a child to
+            // grant it to produces the tools, and the child's steer names the
+            // same engine the digest does.
+            const agents = buildPiAgentFiles("balanced", {
+              searchTools: state.peerSearchPublished,
+              ...opts,
+            })
+            for (const rel of ["agents/explore.md", "agents/general-purpose.md", "agents/reviewer.md"]) {
+              expect({ label, rel, granted: /^tools: .*\bcode, web\b/m.test(agents[rel]!) }).toEqual({
+                label,
+                rel,
+                granted: state.peerSearchPublished,
+              })
+            }
+
+            // Consumer 3: the child extension's engine description. Three
+            // distinct strings, so no two launches can share the wrong one.
+            const src = (backend: "colbert" | "bluebird" | "plain") =>
+              buildPiSearchExtensionSource({ semanticReady: state.semanticReady, codeSearchBackend: backend })
+            const extensions = new Set([src("colbert"), src("bluebird"), src("plain")])
+            expect({ label, distinct: extensions.size }).toEqual({ label, distinct: 3 })
+            // The extension carries the derived arm, not a hard-coded one.
+            const derived = buildPiSearchExtensionSource(opts)
+            const extEngine = derived.includes("indexed in Azure DevOps")
+              ? "bluebird"
+              : derived.includes("via ColBERT")
+                ? "colbert"
+                : "plain"
+            expect({ label, extEngine }).toEqual({ label, extEngine: state.codeSearchBackend })
+          }
         }
       }
     }

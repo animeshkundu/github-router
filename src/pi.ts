@@ -756,8 +756,9 @@ export const pi = defineCommand({
             searchTools: true,
             // Same signal the digest below uses to pick its ordering variant:
             // the child's own steer must not claim a semantic index this launch
-            // never provisioned.
+            // never provisioned, nor a local fallback Bluebird cannot emit.
             semanticReady: searchState.semanticReady,
+            codeSearchBackend: searchState.codeSearchBackend,
           })
         : peersEnabled
           ? buildPiAgentFiles(profileId, { searchTools: false })
@@ -771,7 +772,10 @@ export const pi = defineCommand({
         // this job on Pi 1.10.
         await writeTextFile(
           path.join(mirror, PI_SEARCH_EXTENSION_PATH),
-          buildPiSearchExtensionSource({ semanticReady: searchState.semanticReady }),
+          buildPiSearchExtensionSource({
+            semanticReady: searchState.semanticReady,
+            codeSearchBackend: searchState.codeSearchBackend,
+          }),
         )
       }
       const routerSkills = buildPiSkills({ profileId, peers: peersEnabled, swe: sweEnabled, search: searchEnabled })
@@ -805,6 +809,7 @@ export const pi = defineCommand({
           // question of which engine will answer it, and only picks the variant.
           codeTool: searchState.codeTool,
           semanticReady: searchState.semanticReady,
+          codeSearchBackend: searchState.codeSearchBackend,
           bridge: bridgeActive,
         }),
       )

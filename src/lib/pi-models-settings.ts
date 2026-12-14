@@ -187,6 +187,21 @@ export const PI_TOOL_PREFERENCE_LINE =
 export const PI_SEARCH_ORDER_LINE =
   "- Search `code` first, before reading broadly: load it with `tool_search`, then ask it in `semantic` mode for intent and in `lexical`/`exact` mode for a symbol, file, error, route, flag, or config key. It ranks the whole tree and hands back a few files, which is how one call finds where something lives. `source`/`notice` say which engine answered, so a `lexical-fallback` means semantic did not run rather than that the symbol is absent. Take the questions ranking cannot answer to the `grep` tool, which runs ripgrep: every occurrence, an exact token, a regex, a filename. `rg -uu` is the only search that needs bash."
 
+/**
+ * The Bluebird arm, for a launch whose `code` tool is served by the Azure DevOps
+ * index instead of ColBERT.
+ *
+ * A separate line rather than a variant of {@link PI_SEARCH_ORDER_LINE}, because
+ * the two engines differ in the one thing the model acts on: Bluebird keeps
+ * `semantic` and `lexical`, but it has NO local fallback, so a failure arrives as
+ * `source:"error"` with the cause in `notice`. Reusing the ColBERT line would tell
+ * the model to read a `lexical-fallback` this path cannot emit and to keep
+ * rephrasing a query whose actual problem is auth or an unreachable service.
+ * `exact`, `regex`, and `ast` stay on the local live tree in both arms.
+ */
+export const PI_SEARCH_ORDER_BLUEBIRD_LINE =
+  "- Search `code` first, before reading broadly: load it with `tool_search`. This launch indexes the repository in Azure DevOps, so `semantic` mode (the default) ranks by meaning for intent questions and `lexical` mode runs the indexed keyword search for a symbol, file, error, route, flag, or config key. `exact`, `regex`, and `ast` run on the local tree. The response `source` says which path answered, and `error` means the service or its credentials need attention rather than that the query needs rewording: read `notice` for the cause. Take the questions ranking cannot answer to the `grep` tool, which runs ripgrep: every occurrence, an exact token, a regex, a filename. `rg -uu` is the only search that needs bash."
+
 /** The lexical-backend sibling of {@link PI_SEARCH_ORDER_LINE}, for a launch
  *  whose `code` tool answers without a semantic index. */
 export const PI_SEARCH_ORDER_LEXICAL_LINE =
@@ -1711,11 +1726,12 @@ function roleDescription(
  *   `subagentOnlyExtensions` line is not optional: a FOREGROUND child is an
  *   in-process session and never loads the parent's ambient extensions, so
  *   without it `async: false` launches would fail their own allowlist check.
- * - `semanticReady` picks the engine half of the child's ordering line, from
- *   the same `surfaces.codeSearch` signal the digest's variant uses. A child
- *   told to expect meaning-ranked search on a lexical-only launch reads its own
- *   `lexical-fallback` as a miss; the lexical variant says the fallback is the
- *   expected state.
+ * - `codeSearchBackend` picks the engine half of the child's ordering line, from
+ *   the same `surfaces.codeSearchBackend` the digest's variant uses. Three arms
+ *   because the router has three engines, and a child told to expect
+ *   meaning-ranked search on a lexical-only launch reads its own
+ *   `lexical-fallback` as a miss, while a child told to expect a local fallback
+ *   under Bluebird retries a query whose real problem is credentials.
  * - The `code`/`web` grant is gated on the profile publishing the `search`
  *   group (`profileDescriptor(profileId).allowedGroups`). A frontmatter that
  *   names a tool the launch never publishes is a dead pointer: the child would
@@ -1723,7 +1739,11 @@ function roleDescription(
  */
 export function buildPiAgentFiles(
   profileId: PiProfileId,
-  opts: { searchTools?: boolean; semanticReady?: boolean } = {},
+  opts: {
+    searchTools?: boolean
+    semanticReady?: boolean
+    codeSearchBackend?: "colbert" | "bluebird" | "plain"
+  } = {},
 ): Record<string, string> {
   const files: Record<string, string> = {}
   // Whether this profile can reach the advisor MCP tool. Read once here so the
@@ -1753,6 +1773,17 @@ export function buildPiAgentFiles(
   // `tool_search` step to name: the extension registers `code` directly, so it
   // is in the child's tool list from the first turn.
   const semanticReady = searchTools && opts.semanticReady === true
+  // Which engine answers `code` in this child. Bluebird is the one arm that
+  // changes the ADVICE, not just the label: it has no local fallback, so a
+  // failure is `source:"error"` and the fix is credentials or service, never
+  // rewording. `plain` is a published tool with no index behind it.
+  const backend: "colbert" | "bluebird" | "plain" = !searchTools
+    ? "plain"
+    : opts.codeSearchBackend === "bluebird"
+      ? "bluebird"
+      : semanticReady || opts.codeSearchBackend === "colbert"
+        ? "colbert"
+        : "plain"
   for (const role of piNativeRoles(profileId)) {
     const isImplementer = role.name === "General-Purpose"
     const isReviewer = role.name === "reviewer"
@@ -1861,16 +1892,20 @@ export function buildPiAgentFiles(
     // fallback for what ranking cannot answer. Without the grant the steer says
     // nothing about `code` — a dead pointer in a child's own prompt is exactly
     // what the tools line is supposed to prevent.
-    // The engine half of the ordering line is NOT unconditional: a child told
-    // "semantic mode for intent" on a lexical-only launch asks for concepts,
-    // gets a `lexical-fallback`, and reads the label as a miss. This is the same
-    // split the parent digest carries, driven by the same flag.
+    // The engine half of the ordering line is NOT unconditional, and it has
+    // THREE arms, not two: a child told "semantic mode for intent" on a
+    // lexical-only launch asks for concepts, gets a `lexical-fallback`, and
+    // reads the label as a miss; a child under Bluebird told to expect a local
+    // fallback retries a query whose real problem is credentials. Same signal
+    // the parent digest carries.
     const gatherSteer = gatheringSteer
       ? searchTools
         ? [
-            semanticReady
-              ? "Search `code` first, before reading broadly: ask it in `semantic` mode for intent and in `lexical`/`exact` mode for a symbol, file, error, route, flag, or config key. `source`/`notice` say which engine answered, so a `lexical-fallback` means semantic did not run rather than that the symbol is absent."
-              : "Search `code` first, before reading broadly. This launch answers lexically, so a `lexical-fallback` source is the expected state and the answer still stands; use `lexical`/`exact` mode for a symbol, file, error, route, flag, or config key.",
+            backend === "bluebird"
+              ? "Search `code` first, before reading broadly. This launch indexes the repository in Azure DevOps: `semantic` mode (the default) ranks by meaning for intent questions, and `lexical` mode is the indexed keyword search for a symbol, file, error, route, flag, or config key. `exact`, `regex`, and `ast` run on the local tree. A `source` of `error` means the service or its credentials need attention rather than a reworded query, and `notice` carries the cause."
+              : backend === "colbert"
+                ? "Search `code` first, before reading broadly: ask it in `semantic` mode for intent and in `lexical`/`exact` mode for a symbol, file, error, route, flag, or config key. `source`/`notice` say which engine answered, so a `lexical-fallback` means semantic did not run rather than that the symbol is absent."
+                : "Search `code` first, before reading broadly. This launch answers lexically, so a `lexical-fallback` source is the expected state and the answer still stands; use `lexical`/`exact` mode for a symbol, file, error, route, flag, or config key.",
             "Take the questions ranking cannot answer to the `grep` tool, which runs ripgrep: every occurrence, an exact token, a regex, a filename.",
             "Reach for `web` for external facts: API documentation, an unfamiliar error, upstream issues, release notes. For this repository, `code` and `grep` are the better instruments.",
           ]
@@ -2105,9 +2140,9 @@ export const PI_CONTEXT_CONTRACT_LINE =
  * unconditionally (`pi-mcp-config.ts`), so the tool is in every session while
  * `--search` defaults off; gating the search-order line on the flag left the
  * tool undocumented on the stock launch, which is the one that needs the
- * ordering most. `semanticReady` only picks which of the two order lines it
- * gets, and defaults to the lexical one rather than claiming an engine nothing
- * provisioned.
+ * ordering most. `codeSearchBackend` picks which of the three order lines it
+ * gets (`bluebird`, `colbert`, or the plain lexical arm), and defaults to
+ * lexical rather than claiming an engine nothing provisioned.
  *
  * The search-order line rides every profile that has the tool, `balanced*`
  * included: which engine answers, and when to reach for `rg` instead, is true
@@ -2120,7 +2155,13 @@ export const PI_CONTEXT_CONTRACT_LINE =
  */
 export function buildPiAppendSystem(
   profileId: PiProfileId,
-  opts: { peers?: boolean; codeTool?: boolean; semanticReady?: boolean; bridge?: boolean } = {},
+  opts: {
+    peers?: boolean
+    codeTool?: boolean
+    semanticReady?: boolean
+    codeSearchBackend?: "colbert" | "bluebird" | "plain"
+    bridge?: boolean
+  } = {},
 ): string {
   const peers = opts.peers !== false;
   // The ROLE and the TOOL are independent, and on a Pi launch they are always
@@ -2141,7 +2182,18 @@ export function buildPiAppendSystem(
     PI_TOOL_PREFERENCE_LINE,
     EXPLAIN_PLAINLY_LINE,
     ...(opts.codeTool === true
-      ? [opts.semanticReady === true ? PI_SEARCH_ORDER_LINE : PI_SEARCH_ORDER_LEXICAL_LINE]
+      ? [
+          // Three arms. The backend wins when the caller names one; otherwise
+          // fall back to the old `semanticReady` boolean so every existing
+          // caller and test keeps its exact meaning (`true` → ColBERT).
+          opts.codeSearchBackend === "bluebird"
+            ? PI_SEARCH_ORDER_BLUEBIRD_LINE
+            : opts.codeSearchBackend === "plain"
+              ? PI_SEARCH_ORDER_LEXICAL_LINE
+              : opts.semanticReady === true || opts.codeSearchBackend === "colbert"
+                ? PI_SEARCH_ORDER_LINE
+                : PI_SEARCH_ORDER_LEXICAL_LINE,
+        ]
       : []),
     ...(gatheringSteer ? [PI_PARALLEL_TOOL_LINE, PI_TOOL_TIMEOUT_LINE] : []),
     ...(opts.bridge === true ? [PI_CONTEXT_CONTRACT_LINE] : []),

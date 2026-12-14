@@ -24,6 +24,7 @@ import {
   PI_THINKING_CYCLE_ACTION,
   PI_THINKING_CYCLE_REBIND,
   PI_PARALLEL_TOOL_LINE,
+  PI_SEARCH_ORDER_BLUEBIRD_LINE,
   PI_SEARCH_ORDER_LINE,
   PI_SEARCH_ORDER_LEXICAL_LINE,
   PI_TOOL_PREFERENCE_LINE,
@@ -618,7 +619,9 @@ describe("pi digest: search order follows the code tool, not --search", () => {
         for (const semanticReady of [true, false]) {
           const digest = buildPiAppendSystem(profileId, { codeTool, semanticReady })
           const orderLines =
-            count(digest, PI_SEARCH_ORDER_LINE) + count(digest, PI_SEARCH_ORDER_LEXICAL_LINE)
+            count(digest, PI_SEARCH_ORDER_LINE)
+            + count(digest, PI_SEARCH_ORDER_BLUEBIRD_LINE)
+            + count(digest, PI_SEARCH_ORDER_LEXICAL_LINE)
           expect(orderLines).toBe(codeTool ? 1 : 0)
         }
       }
@@ -626,7 +629,7 @@ describe("pi digest: search order follows the code tool, not --search", () => {
   })
 
   test("both variants name tool_search and the engine label, and route exhaustive search to grep", () => {
-    for (const line of [PI_SEARCH_ORDER_LINE, PI_SEARCH_ORDER_LEXICAL_LINE]) {
+    for (const line of [PI_SEARCH_ORDER_LINE, PI_SEARCH_ORDER_BLUEBIRD_LINE, PI_SEARCH_ORDER_LEXICAL_LINE]) {
       // `code` is published with `exposure: "deferred"`, so naming it without
       // `tool_search` is a pointer at a tool the model cannot call yet.
       expect(line).toContain("tool_search")
@@ -648,6 +651,43 @@ describe("pi digest: search order follows the code tool, not --search", () => {
     // would be false on a real path and send the model into a pointless retry.
     expect(PI_SEARCH_ORDER_LINE).toContain("semantic did not run")
     expect(PI_SEARCH_ORDER_LINE).not.toContain("cold")
+  })
+
+  test("the Bluebird line says there is NO local fallback, which ColBERT cannot say", () => {
+    // The whole reason this is a third line rather than a rename:
+    // `runBluebird` returns `source:"error"` and never falls back locally, so a
+    // model told to read a `lexical-fallback` would keep rephrasing a query
+    // whose real problem is credentials or an unreachable service.
+    expect(PI_SEARCH_ORDER_BLUEBIRD_LINE).toContain("Azure DevOps")
+    expect(PI_SEARCH_ORDER_BLUEBIRD_LINE).toContain("error")
+    expect(PI_SEARCH_ORDER_BLUEBIRD_LINE).not.toContain("lexical-fallback")
+    // The local modes it DOES keep must still be named, or the model stops
+    // reaching for exact/regex/ast and greps instead.
+    for (const mode of ["`exact`", "`regex`", "`ast`"]) {
+      expect(PI_SEARCH_ORDER_BLUEBIRD_LINE).toContain(mode)
+    }
+  })
+
+  test("each backend selects its own line, and the backend beats the legacy boolean", () => {
+    const pick = (opts: Parameters<typeof buildPiAppendSystem>[1]) => {
+      const digest = buildPiAppendSystem("cheapest", { codeTool: true, ...opts })
+      if (digest.includes(PI_SEARCH_ORDER_BLUEBIRD_LINE)) return "bluebird"
+      if (digest.includes(PI_SEARCH_ORDER_LINE)) return "colbert"
+      if (digest.includes(PI_SEARCH_ORDER_LEXICAL_LINE)) return "plain"
+      return "none"
+    }
+    expect(pick({ codeSearchBackend: "bluebird" })).toBe("bluebird")
+    expect(pick({ codeSearchBackend: "colbert" })).toBe("colbert")
+    expect(pick({ codeSearchBackend: "plain" })).toBe("plain")
+    // The legacy boolean keeps its old meaning for callers that never name an
+    // engine, and an explicit backend outranks it in both directions: a launch
+    // that says "bluebird" while `semanticReady` is false is still Bluebird.
+    expect(pick({ semanticReady: true })).toBe("colbert")
+    expect(pick({ semanticReady: false })).toBe("plain")
+    expect(pick({ semanticReady: false, codeSearchBackend: "bluebird" })).toBe("bluebird")
+    expect(pick({ semanticReady: true, codeSearchBackend: "plain" })).toBe("plain")
+    // No tool, no line, whatever the backend says.
+    expect(pick({ codeTool: false, codeSearchBackend: "bluebird" })).toBe("none")
   })
 
   test("the surface flag follows --search and Bluebird, not the profile", () => {
