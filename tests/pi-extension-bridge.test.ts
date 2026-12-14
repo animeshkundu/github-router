@@ -1,4 +1,6 @@
-import { describe, expect, test } from "bun:test"
+import { afterAll, describe, expect, test } from "bun:test"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 
 import { buildPiExtensionSource, buildPiPrompts, buildPiSkills } from "~/lib/pi-extension"
 import { buildMirrorBridgeSection } from "~/lib/pi-memory-bridge"
@@ -7,6 +9,12 @@ import {
   buildPiSettingsJson,
   mergeSubagentsSettings,
 } from "~/lib/pi-models-settings"
+
+// Bun resolves imports from /var/folders through /private/var and misses the
+// sandbox module; keep it inside the repo like tests/pi-paste-flat.test.ts.
+const EXIT_SANDBOX = join(process.cwd(), "node_modules", ".cache", "gh-router-pi-exit")
+mkdirSync(EXIT_SANDBOX, { recursive: true })
+afterAll(() => rmSync(EXIT_SANDBOX, { recursive: true, force: true }))
 
 describe("pi extension surface", () => {
   test("registers no model-facing tools: native MCP owns that surface", () => {
@@ -72,6 +80,45 @@ describe("pi extension surface", () => {
       const src = buildPiExtensionSource({ profileId })
       expect(src).toContain("ctx.ui.setFooter")
       expect(src).toContain("session_before_compact")
+    }
+  })
+
+  test("/exit is an always-on graceful alias, absent in subagent children", () => {
+    for (const profileId of ["cheapest", "cheapest2", "balanced", "balanced2", "local", "local2"] as const) {
+      const src = buildPiExtensionSource({ profileId })
+      expect(src).toContain('pi.registerCommand("exit"')
+      expect(src).toContain('description: "Exit pi cleanly"')
+      expect(src).toContain('handler: async (_args, ctx) => { ctx.shutdown(); }')
+      expect(src).toContain('if (process.env.PI_SUBAGENT_CHILD !== "1") {')
+    }
+    const peerless = buildPiExtensionSource({ profileId: "cheapest", peers: false })
+    expect(peerless).toContain('pi.registerCommand("exit"')
+  })
+
+  test("the /exit declaration really switches on PI_SUBAGENT_CHILD", async () => {
+    const file = join(EXIT_SANDBOX, "exit.ts")
+    writeFileSync(file, buildPiExtensionSource({ profileId: "balanced" }), "utf8")
+    const mod = (await import(file)) as { default: (pi: unknown) => void }
+    const registered: Array<string> = []
+    const pi = {
+      on: () => () => {},
+      registerCommand: (name: string) => registered.push(name),
+      registerTool: () => {},
+      registerShortcut: () => {},
+      appendEntry: () => {},
+    }
+    const wasChild = process.env.PI_SUBAGENT_CHILD
+    try {
+      delete process.env.PI_SUBAGENT_CHILD
+      mod.default(pi)
+      expect(registered).toContain("exit")
+      registered.length = 0
+      process.env.PI_SUBAGENT_CHILD = "1"
+      mod.default(pi)
+      expect(registered).not.toContain("exit")
+    } finally {
+      if (wasChild === undefined) delete process.env.PI_SUBAGENT_CHILD
+      else process.env.PI_SUBAGENT_CHILD = wasChild
     }
   })
 })

@@ -249,8 +249,9 @@ the `gh-router-pi` extension — no third-party package; opt out with
 `GH_ROUTER_DISABLE_AIC_STATUSLINE=1`), plan mode (built into the same
 extension — see [Plan mode](#plan-mode); no flag, no package),
 `/add-dir` (built into the same extension — see [Additional directories](#additional-directories-add-dir);
-no flag, no package), flat paste (built into the same extension — see
-[Pasted blocks land flat](#pasted-blocks-land-flat); no flag, no setting),
+no flag, no package), `/exit` (built into the same extension — see
+[Exit](#exit-exit); no flag, no package), flat paste (built into the same
+extension — see [Pasted blocks land flat](#pasted-blocks-land-flat); no flag, no setting),
 toolbelt PATH
 (opt out with `GH_ROUTER_DISABLE_TOOLBELT=1`), launch binding. The user's own
 `~/.pi/agent` snapshot is their Pi default, never gated.
@@ -966,6 +967,29 @@ once rather than on every later resume. `/add-dir` **never touches the tool
 roster**: no `getActiveTools`, no `setActiveTools`, no timers and no watchers.
 Every host API touch is feature-probed; a Pi build without one degrades to
 "the command does nothing" rather than a broken session.
+
+## Exit (`/exit`)
+
+Claude Code has `/exit`; Pi's built-in is `/quit`. `github-router pi` adds
+`/exit` as an alias in the same always-on `local:gh-router-pi` extension, so
+no flag or package is needed. It calls `ctx.shutdown()` — a graceful request
+on Pi's shutdown path, deferred until the current turn settles and followed by
+Pi's own `session_shutdown` cleanup. During a long running turn it therefore
+looks idle until the turn ends; unlike the built-in `/quit`, which shuts down
+immediately, press Esc first if you want to leave right now. There is no
+proxy-side shutdown seam: quitting the Pi session is the built-in behaviour,
+not a router feature.
+
+The command is not registered in pi-subagents children (`PI_SUBAGENT_CHILD=1`),
+which load the same extension: a shutdown requested in a supervised child
+would kill that task silently. A human in a child still has `/quit`, Ctrl+D and
+Ctrl+C. Fail-open on registration: a Pi build without `registerCommand` simply
+has no `/exit` alias.
+
+Pi gives duplicate command names from two extensions a numeric suffix on both
+rather than choosing one, so a user extension that also registers `exit` makes
+the bare name unavailable — type `exit:1` or `exit:2` in that case, or remove
+the other extension.
 
 ## Pasted blocks land flat
 
