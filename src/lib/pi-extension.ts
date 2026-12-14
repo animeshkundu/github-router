@@ -10,6 +10,7 @@ import {
   AIC_STATUSLINE_DISABLE_ENV,
 } from "./aic-statusline-settings"
 import { buildPiAddDirSection } from "./pi-add-dir"
+import { buildPiExitSection } from "./pi-exit"
 import { buildPiPasteSection } from "./pi-paste-flat"
 import { buildPiPlanModeSection } from "./pi-plan-mode"
 import { buildPiConsultCurationSection } from "./pi-consult-section"
@@ -695,6 +696,9 @@ export function buildPiExtensionSource(opts: {
     // Flat paste: a pasted block lands on the current line as one line. Always
     // on, no flag. It rewrites one terminal chunk and touches nothing else.
     ...buildPiPasteSection(),
+    // Claude Code has /exit; Pi's built-in is /quit. Always-on alias on the
+    // same graceful path, so no proxy-side shutdown seam is needed.
+    ...buildPiExitSection(),
     `  // Route compaction summaries to the mode's cheap capable model;`,
     `  // ALWAYS fall back to Pi native (return undefined) on any failure.`,
     `  pi.on("session_before_compact", async (event) => {`,
