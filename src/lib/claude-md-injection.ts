@@ -580,6 +580,16 @@ export const FRESH_LOCAL_CONSULT_CONTRACT = FRESH_CONSULT_CONTRACT
   )
 
 /**
+ * Shared style rule for both front-ends' always-resident digests. A single
+ * static line, appended verbatim, so it never varies per turn and cannot
+ * break the prompt cache. The simplification half is bounded by an explicit
+ * truth constraint: shortening a sentence must not shorten the facts the
+ * reader needs to act on, a real risk, or an uncertainty.
+ */
+export const EXPLAIN_PLAINLY_LINE =
+  "- Explain things to the user concisely and simply, in a warm, natural human voice: plain words, shortest honest sentence. Simplify the LANGUAGE, never the truth - no fact they need to act on, real risk, or uncertainty gets dropped or softened; when a detail cannot be simplified without misleading, keep the detail and simplify around it."
+
+/**
  * Oracle-only sibling of `CHEAPEST_CONSULT_CONTRACT` for a launch that carries
  * an Oracle but no Advisor: the `balanced` family, whose consultant ladder
  * exposes `oracle` alone.
@@ -706,6 +716,7 @@ export function buildOperatingDefaultsDirective(
       + " Brief each role with the desired outcome, relevant context, constraints, expected evidence, and verification. Use the roster as complementary capabilities, never as a required Explore → Plan → implement → review sequence. Avoid overlapping assignments and do not ask several models the same generic question. Synthesize results against the repository and executable checks: model agreement is not verification. Use one fresh-context peer only when a consequential judgment remains after direct checks; use the coordinator only when several distinct lenses could change the decision. Advisor is optional, non-binding counsel for one focused consequential uncertainty that evidence and the appropriate roles cannot settle; it has no approval or workflow authority, and a further consultation requires materially new or conflicting evidence."
       + artifactClause
       + pipelineClause
+      + `\n\n${EXPLAIN_PLAINLY_LINE}`
     )
   }
   if (isPinnedLaunchProfile(opts.profile)) {
@@ -959,6 +970,7 @@ export function buildOperatingDefaultsDirective(
       + `\`mcp__${searchKey}__web\` provides citable sources.${browserClause}${workerBrowseClause}${artifactClause}\n\n`
       + swePipelineClause
       + "Verify claims with concrete repository evidence and tests before declaring work done. User instructions outrank delegation triggers. Stop named teammates when finished."
+      + `\n\n${EXPLAIN_PLAINLY_LINE}`
     )
   }
   return (
@@ -970,6 +982,7 @@ export function buildOperatingDefaultsDirective(
     + "non-blocking runs; Task subagents for parallel work; peer critics for review. "
     + "That keeps your own "
     + OPERATING_DEFAULTS_TAIL
+    + `\n\n${EXPLAIN_PLAINLY_LINE}`
   )
 }
 
@@ -1025,6 +1038,7 @@ export function buildOperatingDefaultsDigest(
       + " Give delegated workstreams non-overlapping scopes and state the outcome, constraints, evidence, and verification expected.\n\n"
       + digestPipelineSentence
       + "Synthesize and verify: run the code, inspect outputs, and check tests. Agent count and agreement are not evidence. Use a fresh-context peer only for consequential judgment that remains after direct checks, and use the coordinator only when several distinct lenses could change the decision. Advisor is optional, non-binding, primary-lead-only counsel for one focused consequential uncertainty; it is not an approval or completion gate."
+      + `\n\n${EXPLAIN_PLAINLY_LINE}`
     )
   }
   if (isPinnedLaunchProfile(opts.profile)) {
@@ -1152,9 +1166,10 @@ export function buildOperatingDefaultsDigest(
       + digestPipelineSentence
       + digestWindowNote
       + consultationLadder
+      + `\n\n${EXPLAIN_PLAINLY_LINE}`
     )
   }
-  return STANDARD_OPERATING_DEFAULTS_DIGEST
+  return `${STANDARD_OPERATING_DEFAULTS_DIGEST}\n\n${EXPLAIN_PLAINLY_LINE}`
 }
 
 /**
@@ -1173,7 +1188,8 @@ export function buildOperatingDefaultsDigest(
  * the reasoning stay in the directive; the always-resident copy carries only
  * the trigger and the ritual exclusion.
  */
-export const OPERATING_DEFAULTS_DIGEST = STANDARD_OPERATING_DEFAULTS_DIGEST
+export const OPERATING_DEFAULTS_DIGEST =
+  `${STANDARD_OPERATING_DEFAULTS_DIGEST}\n\n${EXPLAIN_PLAINLY_LINE}`
 
 /**
  * Skip the helper if the user's `~/.claude/CLAUDE.md` (or, equivalently,

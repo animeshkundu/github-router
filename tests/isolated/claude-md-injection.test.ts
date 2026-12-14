@@ -24,6 +24,7 @@ const {
   prependStyleDirectiveToMirroredClaudeMd,
   OPERATING_DEFAULTS_DIRECTIVE,
   OPERATING_DEFAULTS_DIGEST,
+  EXPLAIN_PLAINLY_LINE,
   buildOperatingDefaultsDirective,
   buildOperatingDefaultsDigest,
   GATHERING_DIGEST_SENTENCE,
@@ -630,6 +631,30 @@ test("operating-defaults digest protects main-thread context for the user", () =
   )
 })
 
+test("the shared explain-plainly line rides the digest and every directive branch once", () => {
+  const count = (text: string) => text.split(EXPLAIN_PLAINLY_LINE).length - 1
+  expect(OPERATING_DEFAULTS_DIGEST.split(EXPLAIN_PLAINLY_LINE).length - 1).toBe(1)
+  for (const profile of [
+    undefined,
+    "standard",
+    "fast",
+    "cheap",
+    "cheap1m",
+    "cheapest",
+    "cheapest2",
+    "cheaplocal",
+    "balanced",
+    "balanced2",
+    "local",
+    "local2",
+    "max",
+  ] as const) {
+    const opts = profile === undefined ? {} : { profile }
+    expect(count(buildOperatingDefaultsDirective(opts))).toBe(1)
+    expect(count(buildOperatingDefaultsDigest(opts))).toBe(1)
+  }
+})
+
 // Both injection surfaces must carry the teammate-lifecycle rule, and they are
 // NOT interchangeable: the digest reaches the main agent via
 // --append-system-prompt, while CLAUDE.md is the only surface that reaches
@@ -1191,8 +1216,10 @@ test("profile:'max' partitions policy from its resident roster and gated invento
   expect(snippet).toContain("mcp__decide__stand_in")
   expect(snippet).toContain("mcp__fleet__*")
   expect(snippet).toContain("artifact_*")
-  expect(Buffer.byteLength(`${digest}\n\n${summary}`)).toBeLessThanOrEqual(2_820)
-  expect(Buffer.byteLength(`${directive}\n\n${snippet}`)).toBeLessThanOrEqual(4_283)
+  // Both budgets gain 341 bytes (plus two newlines): the shared
+  // EXPLAIN_PLAINLY_LINE is appended to the max digest and directive too.
+  expect(Buffer.byteLength(`${digest}\n\n${summary}`)).toBeLessThanOrEqual(3_161)
+  expect(Buffer.byteLength(`${directive}\n\n${snippet}`)).toBeLessThanOrEqual(4_624)
   expect(`${digest}\n${directive}\n${summary}\n${snippet}`).not.toContain("—")
 })
 

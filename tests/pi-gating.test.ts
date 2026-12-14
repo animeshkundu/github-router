@@ -34,6 +34,7 @@ import { resolvePiSurfaces } from "~/lib/pi-mcp-config"
 import {
   CHEAPEST_CONSULT_CONTRACT,
   CHEAPEST_CONSULT_CONTRACT_POINTER,
+  EXPLAIN_PLAINLY_LINE,
   FRESH_CONSULT_CONTRACT,
   FRESH_LOCAL_CONSULT_CONTRACT,
 } from "~/lib/claude-md-injection"
@@ -759,6 +760,15 @@ describe("pi digest: batch independent calls and bound slow ones", () => {
     }
   })
 
+  test("the dispatch steer names the 3h default and the per-call override, gated to peers", () => {
+    const withPeers = buildPiAppendSystem("local", { peers: true })
+    expect(withPeers).toContain("timeoutMs")
+    expect(withPeers).toContain("3 hours")
+    const withoutPeers = buildPiAppendSystem("local", { peers: false })
+    expect(withoutPeers).not.toContain("timeoutMs")
+    expect(withoutPeers).not.toContain("3 hours")
+  })
+
   test("the bounds line names the tools that take a timeout and the no-default fact", () => {
     expect(PI_TOOL_TIMEOUT_LINE).toContain("`bash`")
     expect(PI_TOOL_TIMEOUT_LINE).toContain("`powershell`")
@@ -775,8 +785,23 @@ describe("pi digest: batch independent calls and bound slow ones", () => {
     // else crept in. Deliberately a DELTA against the same profile with the
     // option off, not a magic absolute: it catches an accidental extra line or
     // a run-away clause without pinning the whole digest's wording.
+    // Raised from 960 to 1300: the shared EXPLAIN_PLAINLY_LINE adds 341 bytes
+    // (plus its newline) to BOTH sides of this delta, so the old bound no
+    // longer describes the three option-gated lines it is meant to police.
+    // Later peers-gated additions (the subagent deadline line) land on both
+    // sides too and leave this delta alone, which is exactly why the bound
+    // stays put: raise it only when the codeTool-gated lines themselves grow.
     const stock = buildPiAppendSystem("local", { peers: true, codeTool: true, semanticReady: false })
     const before = buildPiAppendSystem("local", { peers: true })
-    expect(Buffer.byteLength(stock) - Buffer.byteLength(before)).toBeLessThanOrEqual(960)
+    expect(Buffer.byteLength(stock) - Buffer.byteLength(before)).toBeLessThanOrEqual(1300)
+  })
+
+  test("the shared explain-plainly line rides every profile exactly once, peers on or off", () => {
+    for (const profile of ["cheapest", "cheapest2", "balanced", "balanced2", "local", "local2"] as const) {
+      for (const peers of [true, false]) {
+        const digest = buildPiAppendSystem(profile, { peers })
+        expect(digest.split(EXPLAIN_PLAINLY_LINE).length - 1).toBe(1)
+      }
+    }
   })
 })

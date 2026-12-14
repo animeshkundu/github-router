@@ -87,6 +87,7 @@ import {
   workiqToolsEnabled,
 } from "./lib/mcp-capabilities"
 import { resolvePiSurfaces, writePiMcpJson } from "./lib/pi-mcp-config"
+import { buildPiSubagentConfig, PI_SUBAGENT_CONFIG_PATH } from "./lib/pi-subagent-limits"
 import {
   formatBalancedPrerequisiteFailure,
   formatCheapestPrerequisiteFailure,
@@ -619,6 +620,27 @@ export const pi = defineCommand({
         ...(mergedSubagents ? { subagents: mergedSubagents } : {}),
       })
 
+      // pi-subagents reads its run deadline from this config file; 0.90.0 has
+      // no env var for it. Same read/merge/write discipline as settings.json
+      // above so a user who opts into seeding their extensions keeps their own
+      // subagent settings. Unconditional: a --no-peers launch has no subagents,
+      // so this config is inert there; gating it would mean two code paths for
+      // the same file. A config-only directory is not auto-discovered as an
+      // extension (Pi wants index.ts/index.js), so this only moves the default.
+      const subagentConfigPath = path.join(mirror, PI_SUBAGENT_CONFIG_PATH)
+      let existingSubagentConfig: unknown = {}
+      try {
+        existingSubagentConfig = JSON.parse(
+          await fs.readFile(subagentConfigPath, "utf8"),
+        ) as unknown
+      } catch {
+        existingSubagentConfig = {}
+      }
+      await writeJsonFile(
+        subagentConfigPath,
+        buildPiSubagentConfig(existingSubagentConfig),
+      )
+
       // Free `shift+tab` for plan mode. Pi reserves `app.thinking.cycle`
       // against extension overrides, so a registration alone is dropped with
       // "conflicts with built-in shortcut"; the conflict table is keyed by
@@ -1132,7 +1154,18 @@ export const pi = defineCommand({
           // Balanced nests reviewer→Explore under General-Purpose, i.e.
           // lead→General-Purpose→reviewer→Explore (3 deep); the default
           // nesting guard is 2 and would fail the deepest edge closed.
+          // The RUN DEADLINE is deliberately not an env var here (0.90.0 reads
+          // none); it lives in the generated extensions/subagent/config.json.
           PI_SUBAGENT_MAX_DEPTH: "3",
+          // pi-subagents admits at most 64 logical children per top-level run
+          // tree and then fails the dispatch with RunFanoutLimitError. One
+          // long lead run over this codebase fans out far past 64, and the
+          // default would silently cap the work rather than the cost. The
+          // nesting depth above and the per-session budget are the real
+          // guards; this one only removes a ceiling that has no operator
+          // behind it. `normalizeMaxSubagentSpawnsPerRun` takes any positive
+          // integer, so there is no ceiling to overshoot.
+          PI_SUBAGENT_MAX_SPAWNS_PER_RUN: "1000000",
           ...(aicLedgerEnv ? { [AIC_LEDGER_ENV]: aicLedgerEnv } : {}),
           ...(aicStatusCommandEnv
             ? { [PI_STATUS_COMMAND_ENV]: aicStatusCommandEnv }
