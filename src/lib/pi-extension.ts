@@ -14,6 +14,10 @@ import { buildPiExitSection } from "./pi-exit"
 import { buildPiPasteSection } from "./pi-paste-flat"
 import { buildPiPlanModeSection } from "./pi-plan-mode"
 import { buildPiConsultCurationSection } from "./pi-consult-section"
+import {
+  buildPiLocalCompactionSection,
+  piLocalCompactionEnabled,
+} from "./pi-local-compaction"
 import { piConsultToolName, piMcpServerKey, piMcpToolName } from "./pi-tool-name"
 import { PI_REBRIEF_INPUT_REFUSAL } from "./hook-prompt-brief"
 import {
@@ -38,9 +42,11 @@ import {
  * `tools/call` to the running proxy with the per-launch nonce (the same
  * `GH_ROUTER_HOOK_MCP_URL/NONCE` channel the Claude hooks use).
  *
- * No custom provider, no compaction replacement: `session_before_compact`
- * only routes the summary model and always falls back to Pi native on
- * failure.
+ * No compaction replacement: `session_before_compact` only observes and always
+ * falls back to Pi native. On the LOCAL family only, the extension wraps the
+ * gh-router provider's `streamSimple` (`pi-local-compaction.ts`) so the
+ * summarization request receives the configured thinking budgets and a
+ * temporary larger window; ordinary turns stay on the 272K row.
  *
  * Statusline footer (always on): this extension owns Pi's footer and
  * renders the SAME `internal-aic-status` runner Claude Code uses, fed a
@@ -663,7 +669,13 @@ export function buildPiExtensionSource(opts: {
           ``,
         ]
       : []),
-    `export default function (pi) {`,
+    // The local compaction section awaits a dynamic import of
+    // `@earendil-works/pi-ai/compat`, so the factory must be async for local
+    // launches. Pi awaits async factories; every registration above the await
+    // still runs synchronously, so sync test callers are unaffected.
+    piLocalCompactionEnabled(opts.profileId)
+      ? `export default async function (pi) {`
+      : `export default function (pi) {`,
   )
   // Emitted whenever the bridge is merely ENABLED, not only when it found
   // something. `/memory` and `/context` are diagnostics, and a diagnostic that
@@ -699,6 +711,8 @@ export function buildPiExtensionSource(opts: {
     // Claude Code has /exit; Pi's built-in is /quit. Always-on alias on the
     // same graceful path, so no proxy-side shutdown seam is needed.
     ...buildPiExitSection(),
+  )
+  lines.push(
     `  // Route compaction summaries to the mode's cheap capable model;`,
     `  // ALWAYS fall back to Pi native (return undefined) on any failure.`,
     `  pi.on("session_before_compact", async (event) => {`,
@@ -811,6 +825,9 @@ export function buildPiExtensionSource(opts: {
           `    }`,
           `  });`,
         ]
+      : []),
+    ...(piLocalCompactionEnabled(opts.profileId)
+      ? buildPiLocalCompactionSection()
       : []),
     `}`,
     ``,
