@@ -328,11 +328,13 @@ drives two different clients:
   chosen because it is also the Copilot Default-tier boundary every other Pi
   profile budgets against.
 
-The Pi window is not a free win: it moves the compaction reserve and the
-thinking budget with it, or the summary request gets clamped back to the
+The Pi window is not a free win: the compaction reserve and the thinking
+budget move with it, or the summary request gets clamped back to the
 truncating ceiling this raise exists to remove. `github-router pi -m local`
-therefore emits `reserveTokens: 81600` (trigger 190.4K, 70%) and
-`thinkingBudgets: { high: 65536 }`; the derivation is in
+therefore emits `reserveTokens: 40800` (trigger 231.2K, 85%) and
+`thinkingBudgets: { high: 131072 }`, and the generated extension gives the
+summarization request alone a temporary 400K window (the 272K window stays
+the ceiling for every ordinary turn); the derivation is in
 [`pi-launch.md`](pi-launch.md#how-it-cooperates-with-pi).
 
 Local is a third family, not a cheapest sibling: its egress and model ids differ, its roster and per-role efforts are inherited from `CHEAPEST_PROFILE_CONTRACT`, and its prompt surfaces are rendered for the local family so they name only the agents and tools it emits and make no claim about the endpoint, the model behind it, its speed or its cost. `-m cheaplocal` is the mirror image and does stay in the cheapest family: the whole session runs exactly as `cheapest` does and only the two consultants leave Copilot, so its prompt surfaces keep the cheapest roster and scrub only the sentences that would describe a consultant.

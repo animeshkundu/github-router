@@ -497,7 +497,7 @@ Pi allows `--no-peers`. Do not "fix" this back into parity.
   extension's `session_before_compact` handler observes only and always
   falls back to native.
 
-  **Local launches compact at 70% (190.4K of a 272K window), on purpose.** The
+  **Local launches compact at 85% (231.2K of a 272K window), on purpose.** The
   local endpoint has no price cliff, and the live catalog carries no
   `max_prompt_tokens` for the `opus`/`sonnet`/`haiku` rows, so the derivation
   above would fall through to Pi's 16384 default — a trigger at 255.6K of the
@@ -510,38 +510,46 @@ Pi allows `--no-peers`. Do not "fix" this back into parity.
   the summary is incomplete`. Pi then clamps the request to what the window has
   left — at a 255.6K trigger that is under 1K of room — so the provider trims
   the budget far below what a real summary needs (5 of the 19 compactions in
-  the reference session reported output above 16384, up to 21643). So
-  `local`/`local2` take a flat `PI_LOCAL_COMPACTION_RESERVE_TOKENS`
-  of **81600** — which, against the 272K window above, puts the trigger at
-  **190.4K (70%)** — **and** emit `thinkingBudgets: { high: 65536 }`
-  (`PI_LOCAL_THINKING_BUDGETS`). The three numbers are one equation, and it is
-  not the obvious one: Pi clamps **twice**
+  the reference session reported output above 16384, up to 21643).
+
+  So `local`/`local2` take a flat `PI_LOCAL_COMPACTION_RESERVE_TOKENS` of
+  **40800** — which, against the 272K window above, puts the trigger at
+  **231.2K (85%)** — and emit `thinkingBudgets: { high: 131072 }`
+  (`PI_LOCAL_THINKING_BUDGETS`, i.e. a full 128K output window).
+
+  **The 272K ceiling is the loop's, not the summarizer's.** Pi builds
+  summarization options itself (`createSummarizationOptions` in
+  `dist/core/compaction/compaction.js`) and never carries `thinkingBudgets`:
+  the agent-level budgets reach only the main loop, so a summary falls back to
+  Pi's stock 16 384. `before_provider_request` does not fire for summarization
+  calls either. The generated extension therefore wraps the `gh-router`
+  provider's `streamSimple` (`pi.registerProvider("gh-router", { api,
+  streamSimple })`, no `models` — so the models.json rows and their per-row
+  headers stay authoritative) and, for a summarization request only (system
+  prompt carries Pi's `You are a context summarization assistant.` marker),
+  gives that ONE request a temporary model clone of `contextWindow: 400000`
+  and `maxTokens: 132096` (budget 131072 + Pi's 1024 answer room), restoring
+  the 272K row for every ordinary turn structurally: the bump lives on a
+  per-request clone, never on the registered model. It is local-family only
+  (`src/lib/pi-local-compaction.ts`) and fails open — the compat import
+  rejects outside Pi's loader, and the emitted `try/catch` swallows it.
+
+  Why the bump and not a tighter trigger: on the 272K row the clamp
   (`clampMaxTokensToContext` → `adjustMaxTokensForThinking` →
-  `clampMaxTokensToContext` again, `room = window − input − max(4096, 15% of
-  input)`), and the summarizer sees `trigger − keepRecentTokens` (20 000).
-  For the full 65536 to survive, the summarization input must stay at or under
-  `(272000 − 65536 − 1024) / 1.15 = 178 642`. Read back as a reserve, the
-  curve is not gentle:
+  `clampMaxTokensToContext`, `room = window − input − max(4096, 15% of
+  input)`) hands a summary input of `231200 − 20000 = 211200` the 31 744 floor
+  whatever budget is configured, and even the row's own 128 000 `max_tokens`
+  cap trims a 131 072 budget to 126 976. Only the bumped clone delivers the
+  full 131 072 — for any input up to 232 960 (`(400000 − 132096) / 1.15`), i.e.
+  with room to spare past the 211 200 actual input and a 5% overshoot. The
+  main loop keeps the 272K row: at 211 200 input it still gets Pi's 31 744
+  floor, which is the same tight tail as before — the trade an 85% trigger
+  makes, on the reasoning that local compaction headroom matters more than the
+  last few percent of one turn.
 
-  | reserve | trigger | summarizer input | `budget_tokens` |
-  |---|---|---|---|
-  | 40 000 | 232 000 | 212 000 | 31 744 |
-  | 54 400 | 217 600 | 197 600 | 43 736 |
-  | 73 357 | 198 643 | 178 643 | 65 535 |
-  | **81 600** | **190 400** | **170 400** | **65 536** |
-
-  73 357 is the exact boundary and has no slack — one token further and the
-  budget erodes, and a history 5% past that trigger drops to 55 264. 81 600
-  keeps ~8K of headroom, so the same overshoot still gets 65 218. The two
-  rows that matter for the "did this fix anything" question are 40 000 and
-  54 400: the first leaves today's 31 744, and the second — the number the
-  plan originally proposed — still hands the summarizer only 43 736 of the
-  65 536 it asks for. A half-budget that *looks* fixed is the worse failure,
-  which is why the reserve sits 8 243 tokens above the first value that
-  would qualify. The main loop at the trigger is handed 52 016 (vs 31 744
-  today).
   `thinkingBudgets` is emitted for local profiles only; on Copilot the same
   numbers would be billed reasoning tokens on every turn.
+
   Both symptoms of that one ceiling are the same bug: the summarization turn
   that produces `Compaction failed: Summarization failed: generation hit the
   token cap and the summary is incomplete`, and an ordinary turn that ends in

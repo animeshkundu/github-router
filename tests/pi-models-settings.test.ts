@@ -6,6 +6,10 @@ import {
   buildPiSkills,
 } from "~/lib/pi-extension"
 import {
+  bumpLocalSummarizationRequest,
+  PI_LOCAL_SUMMARY_MARKER,
+} from "~/lib/pi-local-compaction"
+import {
   applyCosmeticUserOverrides,
   buildPiAgentFiles,
   buildPiAppendSystem,
@@ -30,6 +34,8 @@ import {
   piThinkingLevelMapFor,
   piUsdCostFor,
   PI_MAX_TOKENS_FALLBACK,
+  PI_LOCAL_COMPACTION_CONTEXT_WINDOW,
+  PI_LOCAL_COMPACTION_MAX_TOKENS,
   PI_LOCAL_COMPACTION_RESERVE_TOKENS,
   PI_LOCAL_CONTEXT_TOKENS,
   PI_LOCAL_THINKING_BUDGETS,
@@ -1112,10 +1118,11 @@ describe("pi compaction derivation", () => {
     })
   })
 
-  test("local family triggers at 80% of the window regardless of catalog", () => {
+  test("local family triggers at 85% of the window regardless of catalog", () => {
     // The local endpoint advertises no `max_prompt_tokens`, so the price-cliff
-    // derivation has nothing to read. The reserve is flat by construction: the
-    // trigger must leave Pi's clamp enough room for the local thinking budget.
+    // derivation has nothing to read. The reserve is flat by construction; the
+    // summarization request's own temporary window (see
+    // `PI_LOCAL_COMPACTION_CONTEXT_WINDOW`) is what makes an 85% trigger safe.
     for (const profileId of ["local", "local2"] as const) {
       for (const variant of [undefined, [], catalog]) {
         const s = derivePiCompactionSettings(
@@ -1124,10 +1131,10 @@ describe("pi compaction derivation", () => {
           profileId,
         )
         expect(s.reserveTokens).toBe(PI_LOCAL_COMPACTION_RESERVE_TOKENS)
-        // 70% of the 272K window: 190 400 tokens of conversation before
-        // compaction, up from the 160 000 a 200K window allowed. The reserve
-        // is flat, so this trigger — not the window — is the contract.
-        expect(PI_LOCAL_CONTEXT_TOKENS - s.reserveTokens).toBe(190_400)
+        // 85% of the 272K window: 231 200 tokens of conversation before
+        // compaction. The reserve is flat, so this trigger — not the window —
+        // is the contract.
+        expect(PI_LOCAL_CONTEXT_TOKENS - s.reserveTokens).toBe(231_200)
         expect(PI_LOCAL_CONTEXT_TOKENS - s.reserveTokens).toBeGreaterThan(160_000)
         expect(s.modelOverrides["gh-router/opus"].reserveTokens).toBe(
           PI_LOCAL_COMPACTION_RESERVE_TOKENS,
@@ -1141,11 +1148,18 @@ describe("pi compaction derivation", () => {
 
   test("copilot profiles never take the local reserve", () => {
     // Mutation guard: dropping the profile argument (or inverting the family
-    // check) would flatten the price-cliff derivation to one constant.
-    const s = derivePiCompactionSettings(catalog, ["gpt-6-luna", "gpt-5.6-sol"])
-    expect(s.reserveTokens).toBe(40_800)
-    const explicit = derivePiCompactionSettings(catalog, ["gpt-6-luna", "gpt-5.6-sol"], "balanced")
-    expect(explicit.reserveTokens).toBe(40_800)
+    // check) would flatten the price-cliff derivation to one constant. The
+    // local family's reserve is 40 800 (window − 85%), which the price-cliff
+    // derivation ALSO produces for a full-ceiling catalog, so this guard uses
+    // a tight prompt ceiling whose reserve differs from the flat local one.
+    const tight = [
+      { id: "gpt-6-luna", maxContextTokens: 200_000, maxPromptTokens: 150_000, efforts: ["max"], endpoints: ["responses"] },
+    ]
+    // window 200K, prompt 150K -> trigger floor(150000*0.85)=127500 -> reserve 72500.
+    const s = derivePiCompactionSettings(tight, ["gpt-6-luna"])
+    expect(s.reserveTokens).toBe(72_500)
+    const explicit = derivePiCompactionSettings(tight, ["gpt-6-luna"], "balanced")
+    expect(explicit.reserveTokens).toBe(72_500)
     expect(explicit.reserveTokens).not.toBe(PI_LOCAL_COMPACTION_RESERVE_TOKENS)
   })
 })
@@ -1168,26 +1182,6 @@ describe("pi local compaction headroom", () => {
   const MIN_OUTPUT_WITH_RATIO_MARGIN = 32768
   const MIN_ANSWER_TOKENS = 1024
 
-  function clampMaxTokensToContext(input: number, maxTokens: number): number {
-    const margin = Math.max(CONTEXT_SAFETY_TOKENS, Math.ceil(input * CONTEXT_SAFETY_RATIO))
-    let room = PI_LOCAL_CONTEXT_TOKENS - input - margin
-    if (room < MIN_OUTPUT_WITH_RATIO_MARGIN) {
-      room = Math.min(MIN_OUTPUT_WITH_RATIO_MARGIN, PI_LOCAL_CONTEXT_TOKENS - input - CONTEXT_SAFETY_TOKENS)
-    }
-    return Math.min(maxTokens, Math.max(1, room))
-  }
-
-  function wireCeiling(input: number, budget: number) {
-    // base.maxTokens is already context-clamped; adjustMaxTokensForThinking
-    // adds the budget, then re-clamps; the provider sends
-    // min(budget, max_tokens − 1024) as budget_tokens.
-    const base = clampMaxTokensToContext(input, PI_MAX_TOKENS_FALLBACK)
-    const maxTokens = clampMaxTokensToContext(input, Math.min(base + budget, PI_MAX_TOKENS_FALLBACK))
-    const sentBudget = Math.min(budget, Math.max(0, maxTokens - MIN_ANSWER_TOKENS))
-    // Endpoint behaviour: with thinking on, output is capped at budget_tokens.
-    return { maxTokens, sentBudget, endpointCeiling: sentBudget }
-  }
-
   /**
    * The summarization request carries `trigger − keepRecentTokens` input
    * (`prepareCompaction` cuts at `keepRecentTokens` and summarizes everything
@@ -1199,71 +1193,164 @@ describe("pi local compaction headroom", () => {
    */
   const KEEP_RECENT_TOKENS = 20_000
 
-  test("the budget the endpoint receives is larger than the stock 16384", () => {
-    expect(PI_LOCAL_THINKING_BUDGETS["high"]).toBe(65_536)
-    const trigger = PI_LOCAL_CONTEXT_TOKENS - PI_LOCAL_COMPACTION_RESERVE_TOKENS
-    const { sentBudget } = wireCeiling(trigger, PI_LOCAL_THINKING_BUDGETS["high"] as number)
-    // Even the MAIN loop's turn at the trigger gets 52 016 — more than the
-    // 31 744 today's launch sends, so no turn gets tighter.
-    expect(sentBudget).toBe(52_016)
-    expect(sentBudget).toBeGreaterThan(31_744)
-  })
+  /** The window the summarization request gets from the emitted extension. */
+  const SUMMARY_WINDOW = PI_LOCAL_COMPACTION_CONTEXT_WINDOW
+  const SUMMARY_MAX_TOKENS = PI_LOCAL_COMPACTION_MAX_TOKENS
 
-  test("the summarizer receives the whole budget at the trigger", () => {
+  function clampFor(
+    window: number,
+    input: number,
+    maxTokens: number,
+  ): number {
+    const margin = Math.max(
+      CONTEXT_SAFETY_TOKENS,
+      Math.ceil(input * CONTEXT_SAFETY_RATIO),
+    )
+    let room = window - input - margin
+    if (room < MIN_OUTPUT_WITH_RATIO_MARGIN) {
+      room = Math.min(
+        MIN_OUTPUT_WITH_RATIO_MARGIN,
+        window - input - CONTEXT_SAFETY_TOKENS,
+      )
+    }
+    return Math.min(maxTokens, Math.max(1, room))
+  }
+
+  function wireCeilingFor(
+    window: number,
+    modelMaxTokens: number,
+    input: number,
+    budget: number,
+  ) {
+    const base = clampFor(window, input, modelMaxTokens)
+    const maxTokens = clampFor(
+      window,
+      input,
+      Math.min(base + budget, modelMaxTokens),
+    )
+    const sentBudget = Math.min(budget, Math.max(0, maxTokens - MIN_ANSWER_TOKENS))
+    // Endpoint behaviour: with thinking on, output is capped at budget_tokens.
+    return { maxTokens, sentBudget, endpointCeiling: sentBudget }
+  }
+
+  /** The summarization request as the emitted extension shapes it. */
+  function summaryWire(input: number, budget: number) {
+    return wireCeilingFor(SUMMARY_WINDOW, SUMMARY_MAX_TOKENS, input, budget)
+  }
+
+  /** An ordinary turn on the models.json row (272K window, 128K cap). */
+  function mainWire(input: number, budget: number) {
+    return wireCeilingFor(
+      PI_LOCAL_CONTEXT_TOKENS,
+      PI_MAX_TOKENS_FALLBACK,
+      input,
+      budget,
+    )
+  }
+
+  test("the summarizer receives the whole 128K budget at the 85% trigger", () => {
     const level = PI_LOCAL_THINKING_BUDGETS["high"] as number
+    expect(level).toBe(131_072)
     const trigger = PI_LOCAL_CONTEXT_TOKENS - PI_LOCAL_COMPACTION_RESERVE_TOKENS
-    const summarizer = wireCeiling(trigger - KEEP_RECENT_TOKENS, level)
-    expect(summarizer.sentBudget).toBe(65_536)
-    // A history that overshoots the trigger by 5% still gets the full budget.
-    expect(wireCeiling(Math.round((trigger - KEEP_RECENT_TOKENS) * 1.05), level).sentBudget)
-      .toBe(65_218)
+    expect(trigger).toBe(231_200)
+    const summarizer = summaryWire(trigger - KEEP_RECENT_TOKENS, level)
+    expect(summarizer.sentBudget).toBe(131_072)
+    // A history that overshoots the trigger by 5% still gets the full budget
+    // (the bumped window keeps the full 131 072 up to 232 960 input).
+    const overshoot = Math.round((trigger - KEEP_RECENT_TOKENS) * 1.05)
+    expect(summaryWire(overshoot, level).sentBudget).toBe(131_072)
     // Real summaries in the reference session reached 21 643 output tokens;
     // the old 16384 ceiling truncated them, the new one does not.
     expect(summarizer.sentBudget).toBeGreaterThan(21_643)
   })
 
-  test("the reserve is what makes that budget reachable", () => {
+  test("the 272K row alone could not deliver it — the bumped summary window is what does", () => {
     const level = PI_LOCAL_THINKING_BUDGETS["high"] as number
-    const shipped = wireCeiling(
-      PI_LOCAL_CONTEXT_TOKENS - PI_LOCAL_COMPACTION_RESERVE_TOKENS - KEEP_RECENT_TOKENS,
-      level,
-    )
-    // At Pi's own default trigger (window − 16384) the clamp leaves 12 288,
-    // so the provider trims the budget back to 11 264 — the raised budget
-    // alone buys nothing there. A raised window with a stale reserve is the
-    // same mistake in slower motion: 272K with the old 40 000 reserve puts the
-    // summarizer at 212 000 input, where the clamp hands it the 32 768 floor
-    // and the 64K budget is trimmed straight back to today's ceiling.
-    const unbudgeted = wireCeiling(PI_LOCAL_CONTEXT_TOKENS - 16_384, level)
-    expect(unbudgeted.sentBudget).toBe(11_264)
-    const staleReserve = wireCeiling(212_000, level)
-    expect(staleReserve.sentBudget).toBe(31_744)
-    // The plan's original 54 400 reserve is INSIDE the same trap, just less
-    // visibly: the trigger moves to 217 600 and the summarizer gets 43 736,
-    // which is a real improvement and still not the budget that was asked for.
-    // Shipping a half-budget that looks fixed is the worse failure.
-    const halfBudget = wireCeiling(PI_LOCAL_CONTEXT_TOKENS - 54_400 - KEEP_RECENT_TOKENS, level)
-    expect(halfBudget.sentBudget).toBe(43_736)
-    expect(halfBudget.sentBudget).toBeLessThan(level)
-    expect(shipped.sentBudget).toBe(65_536)
-    expect(shipped.sentBudget).toBeGreaterThan(staleReserve.sentBudget * 2)
+    const inputAtTrigger = 231_200 - KEEP_RECENT_TOKENS
+    // On the 272K row, the same request is clamped to Pi's 31 744 floor: the
+    // old truncating ceiling, no matter what budget the launch configured.
+    expect(mainWire(inputAtTrigger, level).sentBudget).toBe(31_744)
+    // The extension's per-request clone is what makes the budget land.
+    expect(summaryWire(inputAtTrigger, level).sentBudget).toBe(131_072)
+    // The clone is per-request only: an ordinary turn at the same size still
+    // sees the 272K row and its 32 768 clamp, so the ceiling stays 272K.
+    expect(mainWire(inputAtTrigger, level).maxTokens).toBe(32_768)
+    expect(summaryWire(inputAtTrigger, level).maxTokens).toBe(132_096)
   })
 
-  test("the reserve is above the boundary, not on it", () => {
+  test("tightening the trigger would have been the other way to get the budget", () => {
     const level = PI_LOCAL_THINKING_BUDGETS["high"] as number
-    // 73 357 is the exact reserve at which the summarizer first receives the
-    // whole budget (input 178 643). Being ON that boundary is fragile: one
-    // token of history growth erodes the budget, and a 5% overshoot costs
-    // ~10K of it. The shipped reserve must be strictly above the boundary.
-    const boundary = PI_LOCAL_CONTEXT_TOKENS - 73_357 - KEEP_RECENT_TOKENS
-    const shipped = PI_LOCAL_CONTEXT_TOKENS - PI_LOCAL_COMPACTION_RESERVE_TOKENS - KEEP_RECENT_TOKENS
-    expect(PI_LOCAL_COMPACTION_RESERVE_TOKENS).toBeGreaterThan(73_357)
-    expect(shipped).toBeLessThan(boundary)
-    // And the slack has to buy something: a 5% historical overshoot still gets
-    // essentially the whole budget, where the boundary would lose ~10K.
-    const overshoot = Math.round(shipped * 1.05)
-    expect(wireCeiling(overshoot, level).sentBudget).toBe(65_218)
-    expect(wireCeiling(Math.round(boundary * 1.05), level).sentBudget).toBeLessThan(58_000)
+    // Without the window bump, the 272K row can never send the full 131 072:
+    // its 128 000 max_tokens cap trims the delivered budget to 126 976, and
+    // only when the input is at or under ~125 217 (a 54% trigger — compacting
+    // almost twice as often). The bump is what buys the 85% trigger.
+    expect(mainWire(125_217, level).sentBudget).toBe(126_976)
+    expect(mainWire(125_218, level).sentBudget).toBeLessThan(126_976)
+    expect(mainWire(131_072 - 1, level).sentBudget).toBeLessThan(126_976)
+    expect(
+      PI_LOCAL_CONTEXT_TOKENS - PI_LOCAL_COMPACTION_RESERVE_TOKENS,
+    ).toBe(231_200)
+  })
+
+  test("the extension carries the summary seam for the local family only", () => {
+    for (const profileId of ["local", "local2"] as const) {
+      const src = buildPiExtensionSource({ profileId })
+      expect(src).toContain("pi.registerProvider(\"gh-router\"")
+      expect(src).toContain("You are a context summarization assistant.")
+      expect(src).toContain(`LOCAL_SUMMARY_WINDOW = ${SUMMARY_WINDOW};`)
+      expect(src).toContain(`LOCAL_SUMMARY_MAX_TOKENS = ${SUMMARY_MAX_TOKENS};`)
+      expect(src).toContain(`"high":${PI_LOCAL_THINKING_BUDGETS["high"]}`)
+      // The async factory is only for the compat import; the registrations
+      // above it still run synchronously.
+      expect(src).toContain("export default async function (pi) {")
+      expect(src).not.toContain("models:")
+    }
+    for (const profileId of ["cheapest", "cheapest2", "balanced", "balanced2"] as const) {
+      const src = buildPiExtensionSource({ profileId })
+      expect(src).not.toContain("pi.registerProvider")
+      expect(src).toContain("export default function (pi) {")
+    }
+  })
+
+  test("a normal turn passes through the seam untouched", () => {
+    const plan = {
+      marker: PI_LOCAL_SUMMARY_MARKER,
+      contextWindow: PI_LOCAL_COMPACTION_CONTEXT_WINDOW,
+      maxTokens: PI_LOCAL_COMPACTION_MAX_TOKENS,
+      thinkingBudgets: { ...PI_LOCAL_THINKING_BUDGETS },
+    }
+    const model = { id: "opus", contextWindow: 272_000, maxTokens: 128_000 }
+    const options = { reasoning: "high" }
+    const main = bumpLocalSummarizationRequest(
+      model,
+      { messages: [{ role: "system", content: "You are a coding agent." }] },
+      options,
+      plan,
+    )
+    expect(main.model).toBe(model)
+    expect(main.options).toBe(options)
+    const summary = bumpLocalSummarizationRequest(
+      model,
+      {
+        messages: [
+          { role: "system", content: "You are a context summarization assistant." },
+        ],
+      },
+      options,
+      plan,
+    )
+    expect(summary.model).toMatchObject({
+      id: "opus",
+      contextWindow: 400_000,
+      maxTokens: 132_096,
+    })
+    expect(summary.options).toMatchObject({
+      reasoning: "high",
+      thinkingBudgets: { high: 131_072 },
+    })
+    // The row itself is never mutated.
+    expect(model.contextWindow).toBe(272_000)
+    expect(model.maxTokens).toBe(128_000)
   })
 
   test("settings emit thinking budgets for local only", () => {
@@ -1273,7 +1360,7 @@ describe("pi local compaction headroom", () => {
         searchEnabled: false,
         browseEnabled: false,
       })
-      expect(settings.thinkingBudgets).toEqual({ high: 65_536 })
+      expect(settings.thinkingBudgets).toEqual({ high: 131_072 })
       expect(settings.compaction.reserveTokens).toBe(PI_LOCAL_COMPACTION_RESERVE_TOKENS)
     }
     for (const profileId of ["cheapest", "cheapest2", "balanced", "balanced2"] as const) {

@@ -120,16 +120,36 @@ export const PI_PROFILE_CONTEXT_TOKENS = 200_000 as const
  * already uses (`PI_TIER_THRESHOLDS`), so every Pi profile in this repo now
  * budgets against the same number instead of two conventions.
  *
- * Raising the window alone would make compaction WORSE, not better. Pi's
- * clamp is `room = window − input − max(4096, 15% of input)`, and the
- * summarization call's input is `trigger − keepRecentTokens`, not the trigger.
- * Measured through Pi's own `clampMaxTokensToContext`, a 272K window only
- * hands that call the full 65 536 once the trigger is at or under ~198.6K
- * (reserve >= ~73.4K); at a 217 600 trigger it gets 43 736, and at 232 000 it
- * gets 31 744 — today's truncating ceiling. The three constants move together
- * or not at all.
+ * The 272K window stays the budget for EVERY ordinary turn. The summarization
+ * request alone is given a temporary larger window by the generated extension
+ * (`PI_LOCAL_COMPACTION_CONTEXT_WINDOW`: a per-request model clone, never a
+ * change to this row) — see `src/lib/pi-local-compaction.ts`. That is what
+ * lets the trigger move back up to 85% without the clamp eating the budget.
  */
 export const PI_LOCAL_CONTEXT_TOKENS = 272_000 as const
+
+/**
+ * Temporary window for the SUMMARIZATION request only (local family).
+ *
+ * Pi's clamp is `room = window − input − max(4096, 15% of input)`. With the
+ * 272K row, a summary whose input is 211 200 (the 85% trigger minus
+ * `keepRecentTokens`) is clamped to 31 744 `budget_tokens` whatever the launch
+ * configured. The bumped clone delivers the full 131 072 budget for any input
+ * up to 232 960 (`(400000 − 132096) / 1.15`) and the endpoint accepts far
+ * more than the resulting ~342K (measured: 105K–720K input accepted, 1M per
+ * the operator).
+ */
+export const PI_LOCAL_COMPACTION_CONTEXT_WINDOW = 400_000 as const
+
+/**
+ * Temporary output cap for the SUMMARIZATION request only (local family).
+ * Pi's Anthropic provider sends `budget_tokens = min(budget, max_tokens −
+ * 1024)` (MIN_ANSWER_TOKENS), so the 131 072 budget needs max_tokens ≥
+ * 132 096. The row's own 128 000 cap (`PI_MAX_TOKENS_FALLBACK`) would trim
+ * the delivered budget to 126 976.
+ */
+export const PI_LOCAL_COMPACTION_MAX_TOKENS = 132_096 as const
+
 /** Provider key used in models.json and agent `provider/model` references. */
 export const PI_PROVIDER_NAME = "gh-router" as const
 
@@ -792,7 +812,8 @@ export interface PiCompactionSettings {
 }
 
 /**
- * Local-family compaction reserve: a flat 81 600 tokens for the 272K window.
+ * Local-family compaction reserve: a flat 40 800 tokens for the 272K window —
+ * an 85% trigger (231 200).
  *
  * The Copilot derivation below optimises for a price cliff; the local
  * endpoint has none, so the binding constraint there is the summarization
@@ -804,38 +825,18 @@ export interface PiCompactionSettings {
  * `getSummarizationFailure` refuses the truncated summary
  * (`generation hit the token cap and the summary is incomplete`).
  *
- * The reserve is **flat**, not a ratio, so it is the half of this pairing
- * that has to be recomputed whenever the window moves. 272 000 − 81 600 =
- * 190 400 is the trigger (70% of the window, vs the 160K/80% it replaces —
- * the absolute amount of conversation before compaction goes UP).
+ * The reserve is **flat**, not a ratio, and 85% is affordable only because
+ * the generated extension gives the summarization request its own temporary
+ * window (`PI_LOCAL_COMPACTION_CONTEXT_WINDOW` = 400K, maxTokens 132 096).
+ * With the 272K window, a summary input of `231 200 − 20 000 = 211 200` was
+ * clamped to the 31 744 floor no matter what budget the launch configured;
+ * the bumped clone delivers the full 131 072 budget up to 232 960 input.
  *
- * The number is derived, not chosen. Pi clamps the summarization request to
- * `room = window − input − max(4096, 15% · input)` and the summarizer sees
- * `trigger − keepRecentTokens` (20 000). For the 65 536 budget below to
- * survive that clamp, that input must stay at or under 178 642
- * (`(272000 − 65536 − 1024) / 1.15` rounds down one token short). Read back
- * as a reserve:
- *
- * | reserve | trigger | summarizer input | `budget_tokens` |
- * |---------|---------|------------------|-----------------|
- * |  40 000 | 232 000 |          212 000 |          31 744 |
- * |  54 400 | 217 600 |          197 600 |          43 736 |
- * |  73 357 | 198 643 |          178 643 |          65 535 |
- * |  81 600 | 190 400 |          170 400 |          65 536 |
- *
- * 73 357 is the exact boundary and has zero slack: one token past it and the
- * budget starts eroding, and a history that overshoots the trigger by 5%
- * would get 55 264. 81 600 keeps ~8K of headroom, so that same 5% overshoot
- * still receives 65 218. Ship the number with the slack, not the boundary.
- *
- * Both halves ship together: the budget is what the endpoint serves as
- * `budget_tokens`, and the reserve is what keeps the clamp from eating it.
- * The two rows above 40 000 are the ones that matter — a raised window with
- * the OLD reserve leaves the summarizer at 31 744, and even the plan's
- * original 54 400 caps it at 43 736, i.e. still short of the budget it asks
- * for, from a launch that claims to have doubled its headroom.
+ * Ordinary turns keep the 272K budget. At the trigger the main loop still
+ * receives Pi's 31 744 floor (it keeps ≥65 536 only up to 178 643 input);
+ * that is the tail of a turn just before compaction, same as before.
  */
-export const PI_LOCAL_COMPACTION_RESERVE_TOKENS = 81_600 as const
+export const PI_LOCAL_COMPACTION_RESERVE_TOKENS = 40_800 as const
 
 /**
  * Thinking budgets for LOCAL launches only.
@@ -845,24 +846,20 @@ export const PI_LOCAL_COMPACTION_RESERVE_TOKENS = 81_600 as const
  * carry no `thinkingLevelMap`, so `clampReasoning` walks `max`/`xhigh` down
  * to `high`). 16384 is the ceiling that truncates real summaries — 5 of the
  * 19 compactions in the reference session reported output above it, up to
- * 21643. 65536 quadruples the summarization headroom and costs nothing on
- * local inference.
+ * 21643. 131072 is a full 128K output window for local decode and costs
+ * nothing.
  *
- * The doubling from 32768 is not a reflex: the endpoint serves the request as
- * `budget_tokens`, and at the 190 400-token trigger the summarizer sees
- * 170 400 (`trigger − keepRecentTokens`), where the clamp still affords the
- * full 65 536 (measured: +5% historical overshoot → 65 218). A 32 768 budget
- * would be the tight half of what the window now allows, and at the old
- * 40 000 reserve the second clamp pinned the request back to 31 744 — the
- * truncating ceiling this constant exists to remove. Both numbers are
- * measured against Pi's own `clampMaxTokensToContext` in
- * `tests/pi-models-settings.test.ts` rather than asserted here.
+ * The budget reaches the summarization request through the generated
+ * extension (`src/lib/pi-local-compaction.ts`): Pi's compaction pipeline
+ * never carries `thinkingBudgets`, so the extension's provider wrapper
+ * injects them on summary requests along with the temporary 400K window.
+ * The main loop receives them from the emitted `settings.thinkingBudgets`.
  *
  * Deliberately NOT emitted for Copilot profiles: there the thinking budget
  * is billed reasoning tokens on every turn, not a free local decode.
  */
 export const PI_LOCAL_THINKING_BUDGETS = Object.freeze({
-  high: 65_536,
+  high: 131_072,
 }) as Readonly<Record<string, number>>
 
 /**
