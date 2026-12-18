@@ -12,7 +12,8 @@
  * the child fails with "Selected built-in MCP tools did not register in the
  * child session" while the server is still connecting. Verified live on this
  * machine, on both `web` and `persona` tools. The upstream fix (wait for
- * selected servers on Pi 1.10) is unmerged.
+ * selected servers on Pi 1.10, pi-subagents#3506) has merged but ships in
+ * 0.91.0, not yet released — this extension keeps working regardless.
  *
  * Listing the native names (`mcp__gh_router_search__code`) instead fails
  * differently: without a selector pi-subagents never adds the `builtin:mcp`

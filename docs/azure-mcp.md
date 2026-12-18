@@ -428,6 +428,16 @@ that the nonce interpolation and the scoped URL work from Pi. That cache file
 belonged to the adapter and no longer exists; with built-in MCP the equivalent
 check is `tool_search` finding an `ado` tool and the call returning results.
 
+Pi's native subagents get these groups too, in prefixed forwarding form
+(`ado_*`, `kusto_*`, plus Work IQ and Cloud Agent's read tools) via the
+child-only `gh-router-data` extension — see the Tool choice section of
+[`pi-launch.md`](pi-launch.md). The subsets follow the role contract, not the
+lead's surface: Explore/reviewer lose the ADO grant entirely on a
+`--ado-write` launch (the snapshot carries no per-tool read marker), Work IQ
+read roles never see its mutating tools, and CloudAgent's create/cancel tools
+stay lead-only for every child. A group whose launch provisioning failed
+grants nothing, exactly as it publishes nothing to the lead.
+
 The same launch surfaced a non-network way for the install to fail: npm >= 11.19
 rejects a CLI- or env-sourced `allow-scripts` for a project-scoped install, and
 Pi's per-boot `npm install --prefix <mirror>/npm` is exactly that shape, so a
