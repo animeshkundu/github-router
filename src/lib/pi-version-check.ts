@@ -199,6 +199,18 @@ export function meetsPiMinVersion(version: string | null): boolean {
   return !isPiNewer(version, PI_MIN_VERSION)
 }
 
+/**
+ * True when `version` is at or past an arbitrary threshold. The argument
+ * order is the whole point: `isPiNewer(version, atLeast)` asks whether the
+ * threshold is newer than the version, so negating it yields `>=`. Pinned
+ * by a truth-table test — the child-deferral gate inverted this once and
+ * only the exact threshold version (1.10.0 itself) behaved correctly.
+ */
+export function piVersionAtLeast(version: string | null, atLeast: string): boolean {
+  if (!version) return false
+  return !isPiNewer(version, atLeast)
+}
+
 export interface PiVersionCheckResult {
   /** Whether pi is on PATH at all */
   installed: boolean

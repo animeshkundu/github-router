@@ -8,6 +8,10 @@ import { profileDescriptor } from "./launch-profile"
 import { LOCAL_CONSULT_MODELS } from "./local-consult-models"
 import { LOCAL_PROFILE_TIER_MODELS } from "./local-profile-contract"
 import { piConsultToolName } from "./pi-tool-name"
+import {
+  PI_DATA_READ_EXTENSION_AGENT_REF,
+  PI_DATA_WRITE_EXTENSION_AGENT_REF,
+} from "./pi-child-tools"
 import { PI_SEARCH_EXTENSION_AGENT_REF } from "./pi-search-tools"
 import { PI_SUBAGENT_DEADLINE_FRONTMATTER } from "./pi-subagent-limits"
 import { LAUNCH_SECRET_HEADER } from "./messages-identity-preflight"
@@ -1733,6 +1737,13 @@ function roleDescription(
  *   group (`profileDescriptor(profileId).allowedGroups`). A frontmatter that
  *   names a tool the launch never publishes is a dead pointer: the child would
  *   call it and get an HTTP 404 from the proxy's `/mcp/search`.
+ * - Data-group tools (the lead's `mcp__gh_router_<group>__*` names) ride the
+ *   same shape through per-role child extensions (`./pi-child-tools`):
+ *   `tool_search` in `tools:` when deferred (names registered but undeclared
+ *   until searched), the names themselves otherwise; the role's extension
+ *   ref on the SAME comma-joined `subagentOnlyExtensions` line
+ *   (pi-subagents' parser keeps one value per key), and one prose line per
+ *   granted group gated on the grant alone. Default off — see the opts docs.
  */
 export function buildPiAgentFiles(
   profileId: PiProfileId,
@@ -1740,6 +1751,25 @@ export function buildPiAgentFiles(
     searchTools?: boolean
     semanticReady?: boolean
     codeSearchBackend?: "colbert" | "bluebird" | "plain"
+    /**
+     * Child data-tool names for the read-only natives (Explore, reviewer),
+     * from `resolvePiChildDataGrants` in `./pi-child-tools`. Default EMPTY:
+     * unlike `searchTools` (a profile-static fact this builder can derive),
+     * data-group enablement is launch-stateful (flags, provisioning,
+     * snapshots), so only the launcher supplies it. A default derived here
+     * would name tools on launches that never published the group.
+     */
+    readDataTools?: ReadonlyArray<string>
+    /** Child data-tool names for the writer native (General-Purpose); see above. */
+    writeDataTools?: ReadonlyArray<string>
+    /**
+     * Defer the data tools behind `tool_search` (the lead's deferred
+     * economics): the `tools:` line then gains `tool_search` instead of the
+     * data names, which stay registered-but-undeclared until searched for.
+     * Set launch-side from the resolved Pi version (the retention semantics
+     * are Pi 1.10-era); false/absent keeps the direct form.
+     */
+    deferDataTools?: boolean
   } = {},
 ): Record<string, string> {
   const files: Record<string, string> = {}
@@ -1819,8 +1849,24 @@ export function buildPiAgentFiles(
           : "read, grep, find, ls, watchdog_diff"
         : "read, grep, find, ls, bash";
     // Appended last so the builtin-shaped prefix stays readable and a diff of
-    // the search grant is one line in every file.
-    const tools = searchTools ? `${baseTools}, code, web` : baseTools;
+    // the search grant is one line in every file. Data-tool names ride after
+    // `code, web` for the same reason. The writer native takes the write
+    // grant; the read-only natives take the read grant — the subsets are
+    // resolved once at the launcher (`resolvePiChildDataGrants`), so this
+    // builder only routes them by role.
+    const dataNames: ReadonlyArray<string> =
+      (isImplementer ? opts.writeDataTools : opts.readDataTools) ?? [];
+    // Deferred form: `tool_search` stands in for the names (the tools stay
+    // registered under their `mcp__` names for Pi's retention path — see
+    // `./pi-child-tools`). Direct form: the names ride the allowlist.
+    const deferDataTools = opts.deferDataTools === true && dataNames.length > 0;
+    const withSearch = searchTools ? `${baseTools}, code, web` : baseTools;
+    const tools =
+      dataNames.length === 0
+        ? withSearch
+        : deferDataTools
+          ? `${withSearch}, tool_search`
+          : `${withSearch}, ${dataNames.join(", ")}`;
     const lines = [
       "---",
       `name: ${role.name}`,
@@ -1843,12 +1889,29 @@ export function buildPiAgentFiles(
       // `timeoutMs` still wins over it in both directions.
       PI_SUBAGENT_DEADLINE_FRONTMATTER,
     ];
-    if (searchTools) {
-      // Child-only: the extension lives outside `<mirror>/extensions/` so Pi
-      // does not auto-discover it into the parent session, and this line is the
-      // only thing that loads it. Relative, resolved against `agents/` by
-      // pi-subagents (`resolveAgentRelativeExtensionPaths`).
-      lines.push(`subagentOnlyExtensions: ${PI_SEARCH_EXTENSION_AGENT_REF}`);
+    {
+      // Child-only: the extensions live outside `<mirror>/extensions/` so Pi
+      // does not auto-discover them into the parent session, and this line is
+      // the only thing that loads them. Relative, resolved against `agents/`
+      // by pi-subagents (`resolveAgentRelativeExtensionPaths`).
+      //
+      // ONE line, comma-joined: pi-subagents' frontmatter parser keeps a
+      // single value per key (a second `subagentOnlyExtensions:` line would
+      // overwrite the first) and splits the value on commas. Each ref is
+      // present iff its grant is, so the line can never name an extension
+      // this launch did not write.
+      const extensionRefs: Array<string> = []
+      if (searchTools) extensionRefs.push(PI_SEARCH_EXTENSION_AGENT_REF)
+      if (dataNames.length > 0) {
+        // Per-role file: a read child's extension catalog physically cannot
+        // contain a writer tool for its `tool_search` to surface.
+        extensionRefs.push(
+          isImplementer ? PI_DATA_WRITE_EXTENSION_AGENT_REF : PI_DATA_READ_EXTENSION_AGENT_REF,
+        )
+      }
+      if (extensionRefs.length > 0) {
+        lines.push(`subagentOnlyExtensions: ${extensionRefs.join(", ")}`)
+      }
     }
     if (role.name === "Explore") {
       // `scout` alias absorbs habitual builtin invocations (the builtin is
@@ -1930,6 +1993,46 @@ export function buildPiAgentFiles(
           "Chain independent commands into one `bash` call (`a && b` when `b` needs `a` to have succeeded, `a; b` when both should run regardless) and save a round trip.",
         ]
       : []
+    // Data-group steer. Gated on the GRANT alone — not on `searchTools` or
+    // `gatheringSteer` like the search lines above — because the grant is an
+    // independent launch fact: a search-less launch (or a balanced profile,
+    // whose bodies carry no gather steer) still hands these tools to the
+    // child, and prose naming a tool the role does not hold is the dead
+    // pointer the tools line exists to prevent. One line per granted group,
+    // read off the same names the tools line carries.
+    // Names are `mcp__gh_router_<group>__<tool>` (the lead's MCP names); the
+    // fallback keeps plain `<group>_<tool>` literals working in unit tests.
+    const dataGroupOf = (name: string): string => {
+      const match = /^mcp__gh_router_([a-z]+)__/.exec(name)
+      return match ? match[1]! : name.split("_")[0]!
+    }
+    const dataGroups = new Set(dataNames.map(dataGroupOf))
+    const dataSteer: Array<string> = []
+    if (deferDataTools) {
+      dataSteer.push(
+        "Data tools are discovered, not preloaded: call `tool_search` first (for example query \"kusto databases\"), then call the loaded tools from your next turn.",
+      )
+    }
+    if (dataGroups.has("ado")) {
+      dataSteer.push(
+        "Azure DevOps: the `ado_*` tools cover this launch's organization — repositories, work items, pipelines and wikis. Reach for them when the answer lives there rather than in the tree.",
+      )
+    }
+    if (dataGroups.has("kusto")) {
+      dataSteer.push(
+        "Kusto: the `kusto_*` tools query Azure Data Explorer (databases, tables, schema, sample, query). Name the `cluster` on the call unless the launch set a default; the service enforces read-only.",
+      )
+    }
+    if (dataGroups.has("workiq")) {
+      dataSteer.push(
+        "Work IQ: the `workiq_*` tools research Microsoft 365 — mail, files, chats, meetings — with citations. Reach for them when the answer lives in the user's M365 data rather than the repository.",
+      )
+    }
+    if (dataGroups.has("cloudagent")) {
+      dataSteer.push(
+        "Cloud Agent: the `cloudagent_*` tools inspect cloud-agent jobs (list, get, logs, wait). Creating a job is lead-only on this launch.",
+      )
+    }
     if (role.name === "Explore") {
       lines.push(
         "You are a read-only scout: inspection only, and no file changes.",
@@ -1937,6 +2040,7 @@ export function buildPiAgentFiles(
         // Placed after the tool note and before "Search first, read second", so
         // the narrowing rule lands before the instruction to read.
         ...gatherSteer,
+        ...dataSteer,
         "Search first, read second: return the smallest sufficient evidence, with exact",
         "file paths and line ranges. That is entry points, key types and functions, data",
         "flow, files likely to need changes, and the constraints and open questions you found.",
@@ -1949,6 +2053,7 @@ export function buildPiAgentFiles(
         "tests, and docs, so every finding rests on something you read. Cover intent match,",
         "correctness and edge cases, test coverage, side effects, and minimality.",
         ...gatherSteer,
+        ...dataSteer,
         ...batchSteer,
         "Report findings with file:line evidence ranked P0 (blocker) / P1 (should fix) / P2 (nit),",
         "ending with one of: Merge verdict: BLOCK, Merge verdict: OK, Merge verdict: OK with notes.",
@@ -1991,6 +2096,7 @@ export function buildPiAgentFiles(
         "the lead remains the decision authority. Work from the brief's pasted context,",
         "then implement minimally and verify by running the relevant tests.",
         ...gatherSteer,
+        ...dataSteer,
         ...batchSteer,
         ...boundsSteer,
         "When the work turns up an unapproved decision you cannot safely resolve, stop and escalate",
@@ -2204,7 +2310,7 @@ export function buildPiAppendSystem(
     const oracle = piOracleEnabled(profileId)
     lines.push(
       `- Delegate freely: Explore for discovery, General-Purpose for scoped work. Both read in a fresh context, so a wide or long sweep costs you nothing you need to keep.`,
-      `- Call subagent directly (agent + task). Children run in the background by default, so fan out independent work in one turn and collect the results; reach for \`async: false\` when you must block on that launch.`,
+      `- Call subagent directly (agent + task). Children run in the background by default, so fan out independent work in one turn and collect the results; prefer background launches and use a blocking \`async: false\` call only when this turn must wait on that one result.`,
       `- A subagent run's default deadline is 3 hours, and each fan-out child gets the same, while a \`chain\`/\`parallel\`/\`workflow\` parent runs unbounded; pass \`timeoutMs\` (alias \`maxRuntimeMs\`) on the dispatch to bound that parent, or to set a different deadline in either direction.`,
       isBalancedFamily(profileId)
         ? `- Send work to reviewer when the change alters behavior.`

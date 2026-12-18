@@ -4,6 +4,7 @@ import {
   isPiNewer,
   meetsPiMinVersion,
   PI_MIN_VERSION,
+  piVersionAtLeast,
   refreshPiInBackground,
 } from "~/lib/pi-version-check"
 
@@ -27,6 +28,18 @@ describe("pi version comparison", () => {
     expect(meetsPiMinVersion(`${major}.${Math.max(0, minor - 1)}.999`)).toBe(false)
     expect(meetsPiMinVersion(`${major}.${minor + 1}.0`)).toBe(true)
     expect(meetsPiMinVersion(null)).toBe(false)
+  })
+
+  test("piVersionAtLeast truth table (the child-deferral gate)", () => {
+    // Regression pin: the gate once shipped inverted (`isPiNewer` args
+    // swapped), which is wrong everywhere except exactly at the threshold.
+    expect(piVersionAtLeast("1.3.0", "1.10.0")).toBe(false)
+    expect(piVersionAtLeast("1.9.9", "1.10.0")).toBe(false)
+    expect(piVersionAtLeast("1.10.0", "1.10.0")).toBe(true)
+    expect(piVersionAtLeast("1.10.1", "1.10.0")).toBe(true)
+    expect(piVersionAtLeast("1.11.0", "1.10.0")).toBe(true)
+    expect(piVersionAtLeast("2.0.0", "1.10.0")).toBe(true)
+    expect(piVersionAtLeast(null, "1.10.0")).toBe(false)
   })
 })
 

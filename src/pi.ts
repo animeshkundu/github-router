@@ -10,6 +10,7 @@ import consola from "consola"
 import {
   meetsPiMinVersion,
   PI_MIN_VERSION,
+  piVersionAtLeast,
   refreshPiInBackground,
   resolvePiRegistry,
 } from "./lib/pi-version-check"
@@ -48,6 +49,14 @@ import {
   PI_SEARCH_EXTENSION_PATH,
   buildPiSearchExtensionSource,
 } from "./lib/pi-search-tools"
+import {
+  PI_DATA_READ_EXTENSION_PATH,
+  PI_DATA_WRITE_EXTENSION_PATH,
+  buildPiChildDataExtensionSource,
+  resolvePiChildDataGrants,
+} from "./lib/pi-child-tools"
+import { adoMcpToolEntries } from "./lib/ado-tools"
+import { workiqMcpToolEntries } from "./lib/workiq-tools"
 import {
   applyCosmeticUserOverrides,
   buildPiAgentFiles,
@@ -751,6 +760,33 @@ export const pi = defineCommand({
       // returns early when the profile's allow-list withholds the group.)
       // Peerless launches write no agent files and no extension at all.
       const searchState = piSearchPublishState(surfaces, peersEnabled)
+      // Child data tools (ado/kusto/workiq/cloudagent-read), resolved ONCE
+      // from the same published-group list the MCP writer emits plus the
+      // launch snapshots `setupAndServe` already provisioned. The agent
+      // grants, the child extension, and the bodies' prose all read this
+      // one derivation, so none of them can name a tool the launch did not
+      // publish. Independent of `searchState`: a launch that withholds
+      // `search` can still publish a data group, and vice versa. Peerless
+      // launches write no agent files, so the grants are simply unused.
+      const childData = resolvePiChildDataGrants({
+        publishedGroups: new Set(surfaces.groups.map((g) => g.group)),
+        adoEntries: adoMcpToolEntries(),
+        workiqEntries: workiqMcpToolEntries(),
+        adoReadOnly: state.adoReadOnly,
+      })
+      // Deferred child data tools (`tool_search` discovery, like the lead)
+      // ride Pi 1.10-era registry semantics: unnamed `mcp__*` deferred tools
+      // stay registered for activation while plain deferred names are
+      // pruned by the allowlist. Below that, or when the version could not
+      // be probed (`--pi-path` without one), children keep the direct form:
+      // names in `tools:`, declared from turn one. Decided here, once,
+      // because the agent files and the extension must agree on the form.
+      const deferChildData = piVersionAtLeast(piCommand?.version ?? null, "1.10.0")
+      if (peersEnabled && childData.dropped.length > 0) {
+        consola.warn(
+          `Pi child data tools: dropped ${childData.dropped.length} tool(s) whose schema a provider would reject (${childData.dropped.map((d) => `${d.group}/${d.name}`).join(", ")}); they remain available to the lead.`,
+        )
+      }
       const routerAgentFiles = searchState.peerSearchPublished
         ? buildPiAgentFiles(profileId, {
             searchTools: true,
@@ -759,9 +795,17 @@ export const pi = defineCommand({
             // never provisioned, nor a local fallback Bluebird cannot emit.
             semanticReady: searchState.semanticReady,
             codeSearchBackend: searchState.codeSearchBackend,
+            readDataTools: childData.readNames,
+            writeDataTools: childData.writeNames,
+            deferDataTools: deferChildData,
           })
         : peersEnabled
-          ? buildPiAgentFiles(profileId, { searchTools: false })
+          ? buildPiAgentFiles(profileId, {
+              searchTools: false,
+              readDataTools: childData.readNames,
+              writeDataTools: childData.writeNames,
+              deferDataTools: deferChildData,
+            })
           : {}
       if (searchState.peerSearchPublished) {
         // Child-only search tools. Written OUTSIDE `extensions/` on purpose:
@@ -776,6 +820,23 @@ export const pi = defineCommand({
             semanticReady: searchState.semanticReady,
             codeSearchBackend: searchState.codeSearchBackend,
           }),
+        )
+      }
+      if (peersEnabled && childData.readNames.length > 0) {
+        // Child-only data tools, same placement rule as the search package
+        // above: outside `extensions/`, loaded only through the agent
+        // files' comma-joined `subagentOnlyExtensions` line. Per-role files
+        // (read vs writer catalogs), each written on its own predicate — a
+        // launch can publish a data group without search.
+        await writeTextFile(
+          path.join(mirror, PI_DATA_READ_EXTENSION_PATH),
+          buildPiChildDataExtensionSource({ tools: childData.read, defer: deferChildData }),
+        )
+      }
+      if (peersEnabled && childData.writeNames.length > 0) {
+        await writeTextFile(
+          path.join(mirror, PI_DATA_WRITE_EXTENSION_PATH),
+          buildPiChildDataExtensionSource({ tools: childData.write, defer: deferChildData }),
         )
       }
       const routerSkills = buildPiSkills({ profileId, peers: peersEnabled, swe: sweEnabled, search: searchEnabled })
