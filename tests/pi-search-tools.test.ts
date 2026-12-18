@@ -579,7 +579,7 @@ describe("pi agent files: search grant", () => {
     // Peerless launches write neither the extension nor the agent files.
     // The search-less branch still carries the data grants (an independent
     // predicate now — see tests/pi-child-tools.test.ts for its pins).
-    expect(flat).toContain(": peersEnabled ? buildPiAgentFiles(profileId, { searchTools: false, readDataTools: childData.readNames, writeDataTools: childData.writeNames, }) : {}")
+    expect(flat).toContain(": peersEnabled ? buildPiAgentFiles(profileId, { searchTools: false, readDataTools: childData.readNames, writeDataTools: childData.writeNames, deferDataTools: deferChildData, }) : {}")
     // No surface may decide this for itself again: a literal `true` on the
     // `codeTool` gate is the exact defect this test exists to prevent. Match the
     // call-site form (trailing comma), so the comment above may name the bug it

@@ -1,15 +1,18 @@
 /**
- * Child data tools (`ado_*`, `kusto_*`, `workiq_*`, `cloudagent_*`) for
- * github-router's Pi subagents — the data-group sibling of
- * `./pi-search-tools` (`code`/`web`).
+ * Child data tools (registered under the lead's own MCP names,
+ * `mcp__gh_router_<group>__<tool>`, and discovered via the extension's
+ * `tool_search` like the lead's deferred tools) for github-router's Pi
+ * subagents — the data-group sibling of `./pi-search-tools` (`code`/`web`,
+ * which stay direct).
  *
  * WHY A SECOND GENERATED EXTENSION. Native Pi MCP reaches the lead through
  * `mcp.json`, but a pi-subagents child with a strict `tools:` allowlist gets
  * no `builtin:mcp` extension (no `mcp:` selector ⇒ nothing loads it), and on
  * Pi 1.10 the selector path itself is broken until pi-subagents 0.91 (see
  * `./pi-search-tools`). The proven workaround is a child-loaded extension
- * that registers plain tools synchronously and forwards each call over the
- * launch's hook-nonce channel to `/mcp/<group>`. This module is that
+ * that registers tools synchronously (direct, or deferred behind its own
+ * `tool_search`) and forwards each call over the launch's hook-nonce
+ * channel to `/mcp/<group>`. This module is that
  * extension for the four data groups, kept separate from the search file so
  * the proven search surface is untouched and each surface gates on its own
  * published-group predicate.
@@ -31,9 +34,19 @@
  *   to `_`, and hash-suffix anything over-length or colliding after
  *   sanitization. One deliberate deviation from Pi (which is first-wins):
  *   ALL sanitized colliders get the hash, so no tool silently keeps a name
- *   another tool also sanitizes to. One derivation feeds both the generated
- *   extension and the agent files' `tools:` lines; if the two ever
- *   disagreed, the child would fail its required-tools check.
+ *   another tool also sanitizes to.
+ *
+ *   The prefix is the lead's own MCP server name (`mcp__gh_router_<group>__`),
+ *   deliberately: Pi's session prunes its tool registry to the launch
+ *   allowlist, which would drop deferred extension tools the allowlist does
+ *   not name — EXCEPT `mcp__*` tools, which it explicitly keeps registered
+ *   for `tool_search` when the allowlist names no MCP tool
+ *   (`_allowlistFiltersMcp`/`_isAllowedTool` in Pi's `agent-session.ts`).
+ *   These are MCP tools in every honest sense (they forward to `/mcp/<group>`),
+ *   so they ride that designed retention path; a plain `ado_*` deferred tool
+ *   would be pruned before `tool_search` could ever activate it. One
+ *   derivation feeds the generated extension; the agent files name only
+ *   `tool_search`, never these names.
  * - TEXT-ONLY RESULTS. The four groups' handlers shape their answers as
  *   relay-safe text server-side (Work IQ folds its structured retrieval
  *   payload into markdown + sources in the client), which is also all the
@@ -62,7 +75,7 @@ export interface PiChildToolDescriptor {
   group: McpGroup
   /** Wire name the proxy serves (`toolNameHttp`); the child never sends its prefixed name. */
   wireName: string
-  /** Child-facing registered name, e.g. `kusto_query`. */
+  /** Child-facing registered name — the lead's MCP name, e.g. `mcp__gh_router_kusto__query`. */
   name: string
   label: string
   description: string
@@ -136,17 +149,19 @@ export function normalizePiChildSchema(schema: unknown): Record<string, unknown>
 }
 
 /**
- * Assign child names for one group's wire tools with Pi's algorithm:
- * `<group>_<tool>` sanitized to `[A-Za-z0-9_]`, hash-suffixed when over the
- * 64-char provider ceiling or when sanitization maps several tools onto one
- * candidate. Deterministic in input order; the same map feeds the extension
- * registrations and the agent files.
+ * Assign child names for one group's wire tools with Pi's algorithm, under
+ * the lead's own server key: `mcp__gh_router_<group>__<tool>` sanitized to
+ * `[A-Za-z0-9_]`, hash-suffixed when over the 64-char provider ceiling or
+ * when sanitization maps several tools onto one candidate. Deterministic in
+ * input order; the same map feeds the extension registrations. See the
+ * module header for why the `mcp__` prefix is load-bearing (registry
+ * retention for deferred tools a pi-subagents allowlist does not name).
  */
 export function assignPiChildToolNames(
   group: string,
   wireNames: ReadonlyArray<string>,
 ): Map<string, string> {
-  const prefix = `${group}_`
+  const prefix = `mcp__gh_router_${group}__`
   const plain = wireNames.map((wire) => `${prefix}${wire}`.replace(/[^A-Za-z0-9_]/g, "_"))
   const counts = new Map<string, number>()
   for (const candidate of plain) counts.set(candidate, (counts.get(candidate) ?? 0) + 1)
@@ -158,7 +173,9 @@ export function assignPiChildToolNames(
     if (candidate.length <= PI_CHILD_TOOL_NAME_MAX && counts.get(candidate) === 1 && !assigned.has(candidate)) {
       name = candidate
     } else {
-      const hash = createHash("sha256").update(`${group}\0${wire}`).digest("hex").slice(0, 8)
+      // Same hash input as Pi's createMcpToolName (server key + wire), so a
+      // hashed child name is byte-identical to the lead's name for the tool.
+      const hash = createHash("sha256").update(`gh-router-${group}\0${wire}`).digest("hex").slice(0, 8)
       let base = candidate.slice(0, PI_CHILD_TOOL_NAME_MAX - hash.length - 1)
       name = `${base}_${hash}`
       // A hash collision between distinct tools is astronomically unlikely,
@@ -306,16 +323,33 @@ export function resolvePiChildDataGrants(opts: {
 }
 
 /**
- * Generate `<mirror>/child-extensions/gh-router-data/index.ts`.
+ * Generate one role's child data extension
+ * (`<mirror>/child-extensions/gh-router-data-{read,write}/index.ts`).
  *
  * Same shape as the search extension: no imports, hook-channel env read at
  * load, one JSON-RPC `tools/call` per tool against `/mcp/<group>`, failures
  * as `isError` results with the reason in `content` (never a throw, never a
  * bare string — Pi renders a bare string as an empty result).
+ *
+ * With `defer`, the data tools register with `exposure: "deferred"` and the
+ * extension also registers its own `tool_search` (Pi's builtin is not
+ * installed in SDK child sessions) which activates matches through
+ * `pi.setActiveTools` — the lead's deferred economics in a child: schemas
+ * are declared only after the model searches for them. The `mcp__` names
+ * are what keep deferred tools in the child's registry at all (see the
+ * module header). Without `defer` — Pi builds too old for those semantics,
+ * decided launch-side from the resolved Pi version — tools register direct
+ * and `tool_search` is omitted; the agent files then name the tools in
+ * `tools:` as before. There is deliberately no runtime probe for the
+ * activation API: Pi's loader presents `setActiveTools` as a throwing stub
+ * during extension load (so `typeof` checks always pass), and the launch
+ * version gate has already decided this form coherently on both sides.
  */
 export function buildPiChildDataExtensionSource(opts: {
   tools: ReadonlyArray<PiChildToolDescriptor>
+  defer?: boolean
 }): string {
+  const defer = opts.defer === true
   const toolsJson = JSON.stringify(
     opts.tools.map((t) => ({
       group: t.group,
@@ -329,7 +363,9 @@ export function buildPiChildDataExtensionSource(opts: {
     2,
   )
   return [
-    `// gh-router child data tools (ado_*, kusto_*, workiq_*, cloudagent_*). Generated per launch; do not edit.`,
+    defer
+      ? `// gh-router child data tools (mcp__gh_router_* deferred tools + tool_search). Generated per launch; do not edit.`
+      : `// gh-router child data tools (mcp__gh_router_* direct tools). Generated per launch; do not edit.`,
     `// Loaded ONLY through an agent's subagentOnlyExtensions; never auto-discovered.`,
     ``,
     `const MCP_URL = (process.env.GH_ROUTER_HOOK_MCP_URL ?? "").replace(/\\/+$/, "");`,
@@ -384,6 +420,35 @@ export function buildPiChildDataExtensionSource(opts: {
     `// it, where JSON.parse keeps it an own property (as native MCP does).`,
     `const TOOLS = JSON.parse(${JSON.stringify(toolsJson)});`,
     ``,
+    `function propertyNames(schema, out) {`,
+    `  if (!schema || typeof schema !== "object") return out;`,
+    `  if (Array.isArray(schema)) { for (const v of schema) propertyNames(v, out); return out; }`,
+    `  for (const [k, v] of Object.entries(schema)) {`,
+    `    if (k === "const" || k === "enum" || k === "default" || k === "examples") continue;`,
+    `    if (k === "properties" && v && typeof v === "object" && !Array.isArray(v)) {`,
+    `      for (const [name, sub] of Object.entries(v)) { out.push(name.toLowerCase()); propertyNames(sub, out); }`,
+    `    } else if (v && typeof v === "object") propertyNames(v, out);`,
+    `  }`,
+    `  return out;`,
+    `}`,
+    `function scoreTool(tool, terms) {`,
+    `  // Score the wire name + group, never the registered name: every name`,
+    `  // shares the mcp__gh_router_ prefix, so terms like "mcp" or "router"`,
+    `  // would otherwise match (and flood) the whole catalog.`,
+    `  const wire = String(tool.wireName || "").toLowerCase();`,
+    `  const group = String(tool.group || "").toLowerCase();`,
+    `  const desc = String(tool.description || "").toLowerCase();`,
+    `  const props = propertyNames(tool.parameters, []).join(" ");`,
+    `  let score = 0;`,
+    `  for (const term of terms) {`,
+    `    if (wire.includes(term)) score += 3;`,
+    `    else if (group === term) score += 2;`,
+    `    if (desc.includes(term)) score += 1;`,
+    `    if (props.includes(term)) score += 1;`,
+    `  }`,
+    `  return score;`,
+    `}`,
+    ``,
     `export default function (pi) {`,
     `  for (const tool of TOOLS) {`,
     `    pi.registerTool({`,
@@ -391,25 +456,63 @@ export function buildPiChildDataExtensionSource(opts: {
     `      label: tool.label,`,
     `      description: tool.description,`,
     `      parameters: tool.parameters,`,
+    ...(defer ? [`      exposure: "deferred",`] : []),
     `      async execute(_toolCallId, params, signal) {`,
     `        const { text, isError } = await callGroupTool(tool, params, signal);`,
     `        return { content: [{ type: "text", text }], details: {}, isError };`,
     `      },`,
     `    });`,
     `  }`,
+    ...(defer
+      ? [
+          `  pi.registerTool({`,
+          `    name: "tool_search",`,
+          `    label: "tool_search",`,
+          `    description: "Searches the deferred data tools with keyword ranking and loads the matches, so they are declared on your next call. Some Azure data tools may not have been provided to you upfront; use this tool to search for the required tools first.",`,
+          `    parameters: { type: "object", additionalProperties: false, required: ["query"], properties: { query: { type: "string", description: "Search query for deferred tools." }, limit: { type: "number", description: "Maximum number of tools to return. Defaults to 8." } } },`,
+          `    exposure: "model-only",`,
+          `    reachesTools: () => "all",`,
+          `    async execute(_toolCallId, params) {`,
+          `      const query = params && typeof params.query === "string" ? params.query : "";`,
+          `      const terms = [...new Set(query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean))];`,
+          `      if (terms.length === 0) return { content: [{ type: "text", text: "tool_search failed: query must not be empty" }], details: {}, isError: true };`,
+          `      const rawLimit = params ? params.limit : undefined;`,
+          `      const limit = typeof rawLimit === "number" && Number.isFinite(rawLimit) && rawLimit > 0 ? Math.max(1, Math.min(20, Math.floor(rawLimit))) : 8;`,
+          `      let activeNow = new Set();`,
+          `      try { activeNow = new Set(pi.getActiveTools()); } catch {}`,
+          `      const ranked = TOOLS.filter((tool) => !activeNow.has(tool.name)).map((tool) => ({ tool, score: scoreTool(tool, terms) })).filter((r) => r.score > 0).sort((a, b) => b.score - a.score || (a.tool.name < b.tool.name ? -1 : a.tool.name > b.tool.name ? 1 : 0)).slice(0, limit).map((r) => r.tool);`,
+          `      if (ranked.length === 0) return { content: [{ type: "text", text: "No matching tools found." }], details: { loaded: [] } };`,
+          `      try {`,
+          `        pi.setActiveTools([...new Set([...activeNow, ...ranked.map((t) => t.name)])]);`,
+          `      } catch (err) {`,
+          `        return { content: [{ type: "text", text: "tool_search failed: " + (err && err.message ? err.message : String(err)) }], details: {}, isError: true };`,
+          `      }`,
+          `      const text = "Loaded " + ranked.length + " tool" + (ranked.length === 1 ? "" : "s") + ". They are available from your next call:\\n" + ranked.map((t) => "- " + t.name + ": " + String(t.description || "").trim().split(/\\r?\\n/)[0]).join("\\n");`,
+          `      return { content: [{ type: "text", text }], details: { loaded: ranked.map((t) => t.name) } };`,
+          `    },`,
+          `  });`,
+        ]
+      : []),
     `}`,
     ``,
   ].join("\n")
 }
 
-/** Mirror-relative path of the generated child data extension. */
-export const PI_DATA_EXTENSION_PATH = "child-extensions/gh-router-data/index.ts"
+/**
+ * Mirror-relative paths of the generated per-role child data extensions.
+ * Two files, not one union file: each loads only its role's catalog, so a
+ * read-role child's `tool_search` physically cannot surface a writer tool.
+ */
+export const PI_DATA_READ_EXTENSION_PATH = "child-extensions/gh-router-data-read/index.ts"
+export const PI_DATA_WRITE_EXTENSION_PATH = "child-extensions/gh-router-data-write/index.ts"
 
 /**
- * The `subagentOnlyExtensions` entry for the data extension. Like the search
- * ref it is relative to the agent file's directory (`<mirror>/agents/`), and
- * pi-subagents parses the whole field as one comma-separated list — when an
- * agent loads both extensions they ride ONE line (a second line with the
- * same key would overwrite the first in its frontmatter parser).
+ * The `subagentOnlyExtensions` entries for the data extensions. Like the
+ * search ref they are relative to the agent file's directory
+ * (`<mirror>/agents/`), and pi-subagents parses the whole field as one
+ * comma-separated list — when an agent loads search + data extensions they
+ * ride ONE line (a second line with the same key would overwrite the first
+ * in its frontmatter parser).
  */
-export const PI_DATA_EXTENSION_AGENT_REF = `../${PI_DATA_EXTENSION_PATH}`
+export const PI_DATA_READ_EXTENSION_AGENT_REF = `../${PI_DATA_READ_EXTENSION_PATH}`
+export const PI_DATA_WRITE_EXTENSION_AGENT_REF = `../${PI_DATA_WRITE_EXTENSION_PATH}`

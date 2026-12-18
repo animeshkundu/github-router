@@ -176,8 +176,9 @@ or set `subagents.asyncByDefault: false` host-wide. Every agent also lists
 own search tools exist in a FOREGROUND child too — an in-process child loads no
 ambient extension, so the frontmatter line is its only provider (see the search
 note in §Tool choice above). When the launch publishes a data group, the same
-line also carries `../child-extensions/gh-router-data/index.ts` for the
-prefixed `ado_*`/`kusto_*`/`workiq_*`/`cloudagent_*` tools (see §Tool choice). Installed `pi-subagents`
+line also carries the role's `../child-extensions/gh-router-data-{read,write}/index.ts`
+for its deferred `mcp__gh_router_*` tools, discovered via `tool_search`
+(see §Tool choice). Installed `pi-subagents`
 0.90.0 removed the old `max_turns` frontmatter knob, which is one more reason
 the consults are MCP tools: a tool call is one dispatch by construction, while
 a subagent would be bounded by the session and not by a turn budget.
@@ -621,24 +622,44 @@ Pi allows `--no-peers`. Do not "fix" this back into parity.
   common launch has no semantic index and a child that retries an "absent"
   symbol burns a turn.
 
-  **The data groups reach the natives the same way.** When the launch
-  publishes `ado`, `kusto`, `workiq` or `cloudagent`, the three native
-  agents also list prefixed forwarding tools (`ado_*`, `kusto_*`,
-  `workiq_*`, `cloudagent_*`) registered by a sibling child-only extension
-  (`child-extensions/gh-router-data/index.ts`, `src/lib/pi-child-tools.ts`)
-  that posts to `/mcp/<group>` over the same hook channel. The two refs ride
-  ONE comma-joined `subagentOnlyExtensions` line — pi-subagents' frontmatter
+  **The data groups reach the natives the same way — deferred.** When the
+  launch publishes `ado`, `kusto`, `workiq` or `cloudagent`, the three
+  native agents gain those tools through per-role sibling child-only
+  extensions (`child-extensions/gh-router-data-read/index.ts` and
+  `...-write/index.ts`, `src/lib/pi-child-tools.ts`) that post to
+  `/mcp/<group>` over the same hook channel. Like the lead, a child does not
+  pay declaration tokens for them upfront: the tools register under the
+  lead's own MCP names (`mcp__gh_router_<group>__<tool>`) with
+  `exposure: "deferred"`, and the child's `tools:` line carries
+  `tool_search` instead of the names — the extension provides its own,
+  because SDK child sessions (foreground and the background runner alike)
+  do not install Pi's CLI built-in. The `mcp__` prefix is load-bearing, not
+  cosmetic: Pi prunes its registry to the launch allowlist, and unnamed
+  plain deferred tools would be dropped before any search could activate
+  them, while unnamed `mcp__*` tools are explicitly retained for
+  `tool_search` (`_allowlistFiltersMcp` in Pi's `agent-session.ts`). Below
+  Pi 1.10 the launch falls back to the direct form (names in `tools:`),
+  decided once from the resolved Pi version. The refs ride ONE
+  comma-joined `subagentOnlyExtensions` line — pi-subagents' frontmatter
   parser keeps a single value per key, so a second line would silently drop
-  the search extension. Subsets are per role: Explore/reviewer are read-only
-  (ADO only on a read-only launch, WorkIQ's read allowlist,
-  CloudAgent's seven read tools); General-Purpose gets the full ADO/WorkIQ
-  snapshots as configured. CloudAgent's write tools stay lead-only for every
-  role. Tool names/schemas are generated modeled on Pi's rules (64-char
-  sanitized names with hash disambiguation; schemas a provider would reject
-  are dropped with a launch warning), and the grant follows the published
-  groups only — a group whose provisioning failed grants nothing. Builtin,
-  foreign and user agents are out of scope: only the router's three files
-  carry the grant.
+  the search extension. Subsets are per role and physical: each role's
+  extension catalog contains only its tools, so a read child's search
+  cannot surface a writer tool. Explore/reviewer are read-only (ADO only on
+  a read-only launch, WorkIQ's read allowlist, CloudAgent's seven read
+  tools); General-Purpose gets the full ADO/WorkIQ snapshots as configured.
+  CloudAgent's write tools stay lead-only for every role. Tool names/schemas
+  are generated modeled on Pi's rules (64-char sanitized names with hash
+  disambiguation; schemas a provider would reject are dropped with a launch
+  warning), and the grant follows the published groups only — a group whose
+  provisioning failed grants nothing. The same direct fallback applies when
+  no Pi version could be probed (`--no-update-check`), and retention assumes
+  the child's allowlist names no exact `mcp__` tool: an `mcp:` selector
+  override would flip Pi's `_allowlistFiltersMcp` and prune the catalog, so
+  search would report loads that never declare. Builtin, foreign and user
+  agents are out of scope: only the router's three files carry the grant.
+  `code`/`web` stay direct in children by contrast — two tools that are the
+  natives' core job, where a mandatory search step would tax every recon
+  turn.
 
   **Batching and bounds, on the families whose lead gathers.** `cheapest`,
   `cheapest2`, `local`, and `local2` carry two more lines. `PI_PARALLEL_TOOL_LINE`
@@ -1183,13 +1204,13 @@ error paths are returned untouched.
   three subagent files grant (`child-extensions/gh-router-search/index.ts`
   + the `subagentOnlyExtensions` ref). Unit-tested in
   `tests/pi-search-tools.test.ts`.
-- `src/lib/pi-child-tools.ts` — the child-only data-group tools (`ado_*`,
-  `kusto_*`, `workiq_*`, `cloudagent_*` read subset) the three subagent
+- `src/lib/pi-child-tools.ts` — the child-only data-group tools (the lead's
+  `mcp__gh_router_*` names, CloudAgent read subset) the three subagent
   files grant when the launch publishes those groups
-  (`child-extensions/gh-router-data/index.ts`): grant derivation (published
-  groups + snapshots → per-role subsets), Pi-exact naming/schema hygiene,
-  and the forwarding extension source. Unit-tested in
-  `tests/pi-child-tools.test.ts`.
+  (`child-extensions/gh-router-data-{read,write}/index.ts`): grant
+  derivation (published groups + snapshots → per-role subsets), Pi-modeled
+  naming/schema hygiene, and the deferred forwarding extension source with
+  its own `tool_search`. Unit-tested in `tests/pi-child-tools.test.ts`.
 - `src/lib/pi-tier-windows.ts` — pinned tier thresholds, window
   derivation, price-drift guard. Unit-tested in
   `tests/pi-tier-windows.test.ts`.

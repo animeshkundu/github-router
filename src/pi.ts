@@ -10,6 +10,7 @@ import consola from "consola"
 import {
   meetsPiMinVersion,
   PI_MIN_VERSION,
+  piVersionAtLeast,
   refreshPiInBackground,
   resolvePiRegistry,
 } from "./lib/pi-version-check"
@@ -49,7 +50,8 @@ import {
   buildPiSearchExtensionSource,
 } from "./lib/pi-search-tools"
 import {
-  PI_DATA_EXTENSION_PATH,
+  PI_DATA_READ_EXTENSION_PATH,
+  PI_DATA_WRITE_EXTENSION_PATH,
   buildPiChildDataExtensionSource,
   resolvePiChildDataGrants,
 } from "./lib/pi-child-tools"
@@ -772,6 +774,14 @@ export const pi = defineCommand({
         workiqEntries: workiqMcpToolEntries(),
         adoReadOnly: state.adoReadOnly,
       })
+      // Deferred child data tools (`tool_search` discovery, like the lead)
+      // ride Pi 1.10-era registry semantics: unnamed `mcp__*` deferred tools
+      // stay registered for activation while plain deferred names are
+      // pruned by the allowlist. Below that, or when the version could not
+      // be probed (`--pi-path` without one), children keep the direct form:
+      // names in `tools:`, declared from turn one. Decided here, once,
+      // because the agent files and the extension must agree on the form.
+      const deferChildData = piVersionAtLeast(piCommand?.version ?? null, "1.10.0")
       if (peersEnabled && childData.dropped.length > 0) {
         consola.warn(
           `Pi child data tools: dropped ${childData.dropped.length} tool(s) whose schema a provider would reject (${childData.dropped.map((d) => `${d.group}/${d.name}`).join(", ")}); they remain available to the lead.`,
@@ -787,12 +797,14 @@ export const pi = defineCommand({
             codeSearchBackend: searchState.codeSearchBackend,
             readDataTools: childData.readNames,
             writeDataTools: childData.writeNames,
+            deferDataTools: deferChildData,
           })
         : peersEnabled
           ? buildPiAgentFiles(profileId, {
               searchTools: false,
               readDataTools: childData.readNames,
               writeDataTools: childData.writeNames,
+              deferDataTools: deferChildData,
             })
           : {}
       if (searchState.peerSearchPublished) {
@@ -810,14 +822,21 @@ export const pi = defineCommand({
           }),
         )
       }
-      if (peersEnabled && childData.anyGranted) {
+      if (peersEnabled && childData.readNames.length > 0) {
         // Child-only data tools, same placement rule as the search package
         // above: outside `extensions/`, loaded only through the agent
-        // files' comma-joined `subagentOnlyExtensions` line. Written on its
-        // own predicate — a launch can publish a data group without search.
+        // files' comma-joined `subagentOnlyExtensions` line. Per-role files
+        // (read vs writer catalogs), each written on its own predicate — a
+        // launch can publish a data group without search.
         await writeTextFile(
-          path.join(mirror, PI_DATA_EXTENSION_PATH),
-          buildPiChildDataExtensionSource({ tools: childData.union }),
+          path.join(mirror, PI_DATA_READ_EXTENSION_PATH),
+          buildPiChildDataExtensionSource({ tools: childData.read, defer: deferChildData }),
+        )
+      }
+      if (peersEnabled && childData.writeNames.length > 0) {
+        await writeTextFile(
+          path.join(mirror, PI_DATA_WRITE_EXTENSION_PATH),
+          buildPiChildDataExtensionSource({ tools: childData.write, defer: deferChildData }),
         )
       }
       const routerSkills = buildPiSkills({ profileId, peers: peersEnabled, swe: sweEnabled, search: searchEnabled })
